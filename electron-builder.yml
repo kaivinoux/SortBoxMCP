@@ -1,7 +1,7 @@
 appId: com.iaforeveryone.sortboxemail
-productName: IA For EveryOne — SortBox E-Mail
+productName: AI For EveryOne — SortBox E-Mail
 directories:
-  output: release/v0.1.5
+  output: release/v0.1.6
   buildResources: build
 files:
   - dist/**
@@ -15,13 +15,13 @@ win:
     - target: zip
       arch:
         - x64
-  artifactName: IA-For-EveryOne-SortBox-Email-${version}-win.${ext}
+  artifactName: AI-For-EveryOne-SortBox-Email-${version}-win.${ext}
 appx:
   identityName: KvinG.IAForEveryOneSortBoxE-Mail
   publisher: CN=553B6834-CD38-44B8-BC8C-2FA41E15BBED
   publisherDisplayName: Kévin G.
   applicationId: IAForEveryOneSortBoxEmail
-  displayName: IA For EveryOne — SortBox E-Mail
+  displayName: AI For EveryOne — SortBox E-Mail
   backgroundColor: "#0f172a"
   languages:
     - en-US

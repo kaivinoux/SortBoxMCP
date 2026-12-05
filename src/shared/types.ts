@@ -246,3 +246,28 @@ export interface SenderQueryOptions {
   groupBy?: "sender" | "domain";
   limit?: number;
 }
+
+export interface LeakBreachRecord {
+  name: string;
+  domain: string;
+  breachedDate: string;
+  industry: string;
+  exposedRecords: number | null;
+  exposedData: string[];
+  passwordRisk: string;
+  verified: boolean | null;
+  description: string;
+}
+
+export interface EmailLeakCheckResult {
+  email: string;
+  checkedAt: string;
+  status: "clean" | "exposed" | "rate_limited" | "error";
+  breachCount: number;
+  pasteCount: number;
+  breaches: LeakBreachRecord[];
+  retryAfterSeconds?: number;
+  errorMessage?: string;
+  providerName: "XposedOrNot";
+  providerUrl: string;
+}

@@ -75,14 +75,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p release/android
-          cp android/app/build/outputs/apk/debug/app-debug.apk release/android/IA-For-EveryOne-SortBox-Email-Android.apk
-          ls -lh release/android/IA-For-EveryOne-SortBox-Email-Android.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release/android/AI-For-EveryOne-SortBox-Email-Android.apk
+          ls -lh release/android/AI-For-EveryOne-SortBox-Email-Android.apk
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: release/android/IA-For-EveryOne-SortBox-Email-Android.apk
+          path: release/android/AI-For-EveryOne-SortBox-Email-Android.apk
           retention-days: 30
 
       - name: Publish Android GitHub Release
@@ -93,5 +93,5 @@ jobs:
           body: |
             Version Android locale (`100 %` sur le téléphone, secrets chiffrés via Android Keystore, index SQLite local).
 
-            Téléchargez et installez **`IA-For-EveryOne-SortBox-Email-Android.apk`** directement sur votre téléphone Android.
-          files: release/android/IA-For-EveryOne-SortBox-Email-Android.apk
+            Téléchargez et installez **`AI-For-EveryOne-SortBox-Email-Android.apk`** directement sur votre téléphone Android.
+          files: release/android/AI-For-EveryOne-SortBox-Email-Android.apk

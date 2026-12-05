@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import React, { useCallback, useEffect, useState } from "react";
-import { Cpu, Languages, Layers, ListFilter, MailPlus, Settings2, Sparkles } from "lucide-react";
+import { Cpu, Languages, Layers, ListFilter, MailPlus, Settings2, ShieldAlert, Sparkles } from "lucide-react";
 import {
   SUPPORTED_LANGUAGES,
   type AppLanguage,
@@ -8,6 +8,7 @@ import {
 import type {
   AppSettings,
   AuditStats,
+  EmailLeakCheckResult,
   ExecutionHistoryEntry,
   FolderInfo,
   MailAccount,
@@ -21,13 +22,14 @@ import type {
 } from "../shared/types.js";
 import { AddAccountModal } from "./components/AddAccountModal.js";
 import { AiExportView } from "./components/AiExportView.js";
+import { LeakCheckView } from "./components/LeakCheckView.js";
 import { ManageAccountsModal } from "./components/ManageAccountsModal.js";
 import { McpSettingsView } from "./components/McpSettingsView.js";
 import { PlanView } from "./components/PlanView.js";
 import { TriageView } from "./components/TriageView.js";
 import { useI18n } from "./i18n/I18nContext.js";
 
-type TabId = "triage" | "plan" | "ai" | "mcp";
+type TabId = "triage" | "plan" | "ai" | "leaks" | "mcp";
 
 const INITIAL_SETTINGS: AppSettings = {
   mcpEnabled: false,
@@ -78,6 +80,7 @@ export default function App() {
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [leakResults, setLeakResults] = useState<Record<string, EmailLeakCheckResult>>({});
 
   const refreshData = useCallback(
     async (optsOverride?: SenderQueryOptions) => {
@@ -195,12 +198,12 @@ export default function App() {
           <div className="flex items-center gap-3">
             <img
               src="./icon.png"
-              alt="IA For EveryOne — SortBox E-Mail"
+              alt="AI For EveryOne — SortBox E-Mail"
               className="w-11 h-11 rounded-xl shadow-md object-cover shrink-0"
             />
             <div>
               <h1 className="text-base font-semibold tracking-tight">
-                IA For EveryOne — SortBox E-Mail
+                AI For EveryOne — SortBox E-Mail
               </h1>
               <p className="text-xs text-slate-400">
                 {t.header.subtitle}
@@ -359,6 +362,22 @@ export default function App() {
                   {t.tabs.ai}
                 </span>
                 <span className="opacity-75">{t.tabs.aiBadge}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTab("leaks")}
+                className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between cursor-pointer ${
+                  tab === "leaks"
+                    ? "bg-sky-500 text-slate-950 font-semibold"
+                    : "text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4" />
+                  {t.tabs.leaks}
+                </span>
+                <span className="opacity-75">{t.tabs.leaksBadge}</span>
               </button>
 
               <button
@@ -617,6 +636,16 @@ export default function App() {
               />
             )}
 
+            {tab === "leaks" && (
+              <LeakCheckView
+                accounts={accounts}
+                resultsByEmail={leakResults}
+                onResultUpdated={(res) =>
+                  setLeakResults((prev) => ({ ...prev, [res.email]: res }))
+                }
+              />
+            )}
+
             {tab === "mcp" && (
               <McpSettingsView
                 accounts={accounts}
@@ -674,7 +703,7 @@ export default function App() {
       />
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-4 text-[11px] font-medium">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5 text-[11px] font-medium">
         <button
           type="button"
           onClick={() => setTab("triage")}
@@ -707,6 +736,16 @@ export default function App() {
         >
           <Sparkles className="w-4 h-4" />
           <span>{t.tabs.mobileAi}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("leaks")}
+          className={`py-2.5 flex flex-col items-center gap-1 cursor-pointer ${
+            tab === "leaks" ? "text-sky-400 font-semibold" : "text-slate-400"
+          }`}
+        >
+          <ShieldAlert className="w-4 h-4" />
+          <span>{t.tabs.mobileLeaks}</span>
         </button>
         <button
           type="button"

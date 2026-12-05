@@ -29,6 +29,7 @@ import {
 } from "../shared/unsubscribeUtils.js";
 import { runMicrosoftPkceLogin } from "./credentials/microsoftOAuth.js";
 import { SecretVault, type EncryptionProvider } from "./credentials/vault.js";
+import { checkEmailLeaksWithFetcher } from "../shared/leakCheck.js";
 import { AppDatabase } from "./db/database.js";
 import { ImapConnector } from "./mail/imapConnector.js";
 import { McpHttpBridge, startMcpStdioServer } from "./mcp/mcpServer.js";
@@ -65,7 +66,12 @@ function migrateLegacyUserData(userDataDir: string): void {
   if (fs.existsSync(newDb)) return;
 
   const appDataDir = app.getPath("appData");
-  for (const legacyName of ["SortBox MCP", "sortbox-mcp"]) {
+  for (const legacyName of [
+    "IA For EveryOne — SortBox E-Mail",
+    "ia-for-everyone-sortbox-email",
+    "SortBox MCP",
+    "sortbox-mcp",
+  ]) {
     const legacyDir = path.join(appDataDir, legacyName);
     const legacyDb = path.join(legacyDir, "sortbox.sqlite");
     if (!fs.existsSync(legacyDb)) continue;
@@ -119,7 +125,7 @@ function createWindow(): void {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    title: "IA For EveryOne — SortBox E-Mail",
+    title: "AI For EveryOne — SortBox E-Mail",
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: "#020617",
     webPreferences: {
@@ -917,6 +923,25 @@ async function boot(): Promise<void> {
     }
     await shell.openExternal(parsed.toString());
   });
+
+  ipcMain.handle("security:checkEmailLeaks", async (_e, email: string) =>
+    checkEmailLeaksWithFetcher(email, async (url) => {
+      const resp = await fetch(url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "SortBoxEmail/0.1",
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      const body = (await resp.text()).slice(0, 512 * 1024);
+      return {
+        status: resp.status,
+        body,
+        retryAfter: resp.headers.get("retry-after"),
+      };
+    }),
+  );
 
   createWindow();
 

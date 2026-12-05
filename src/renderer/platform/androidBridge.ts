@@ -3,6 +3,10 @@ import type { SortBoxApi } from "../../main/preload.cjs";
 import { generateSortSpecWithBuiltinAi } from "../../shared/aiUtils.js";
 import { classifySenderLocally } from "../../shared/domainCategories.js";
 import {
+  checkEmailLeaksWithFetcher,
+  type RawHttpLeakResponse,
+} from "../../shared/leakCheck.js";
+import {
   buildZeroConfigPrompt,
   parseImportedSortPlanJson,
 } from "../../shared/promptUtils.js";
@@ -11,6 +15,7 @@ import type {
   AddAccountInput,
   AppSettings,
   AuditStats,
+  EmailLeakCheckResult,
   ExecutionHistoryEntry,
   FolderInfo,
   MailAccount,
@@ -119,6 +124,7 @@ interface SortBoxNativePlugin {
   settingsGet(): Promise<AppSettings>;
   settingsSave(partial: Partial<AppSettings>): Promise<AppSettings>;
   openExternal(opts: { url: string }): Promise<void>;
+  httpGetJson(opts: { url: string }): Promise<RawHttpLeakResponse>;
   addListener(
     eventName: string,
     listenerFunc: (data: never) => void,
@@ -315,6 +321,12 @@ export function createAndroidSortBoxApi(): SortBoxApi {
     },
     app: {
       openExternal: (url) => SortBoxNative.openExternal({ url }),
+    },
+    security: {
+      checkEmailLeaks: (email: string): Promise<EmailLeakCheckResult> =>
+        checkEmailLeaksWithFetcher(email, (url) =>
+          SortBoxNative.httpGetJson({ url }),
+        ),
     },
     events: {
       onSyncProgress: (cb) => {

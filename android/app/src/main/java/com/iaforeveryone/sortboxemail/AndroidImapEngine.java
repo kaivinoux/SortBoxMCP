@@ -163,6 +163,12 @@ public class AndroidImapEngine {
         public String reason;
     }
 
+    public static class HttpJsonResult {
+        public int statusCode;
+        public String body;
+        public String retryAfter;
+    }
+
     private static final Pattern ALREADY_UNSUB_RE = Pattern.compile(
         "d[eé]j[aà]\\s+(?:d[eé]sinscri|d[eé]sabonn|retir[eé])|vous\\s+n['’][eê]tes\\s+(?:plus|pas)\\s+abonn[eé]|already\\s+(?:unsubscribed|opted\\s*out|removed)|you\\s+are\\s+no\\s+longer\\s+subscribed|ne\\s+recevez\\s+d[eé]j[aà]\\s+plus",
         Pattern.CASE_INSENSITIVE
@@ -246,6 +252,32 @@ public class AndroidImapEngine {
         res.outcome = "error";
         res.reason = "Trop de redirections HTTP.";
         return res;
+    }
+
+    public static HttpJsonResult fetchAllowedJson(String urlStr) throws Exception {
+        URL url = new URL(urlStr);
+        if (!"https".equalsIgnoreCase(url.getProtocol()) || !"api.xposedornot.com".equalsIgnoreCase(url.getHost())) {
+            throw new IllegalArgumentException("Host HTTPS non autorisé.");
+        }
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(12_000);
+            conn.setReadTimeout(12_000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "SortBoxEmail/0.2");
+
+            int code = conn.getResponseCode();
+            HttpJsonResult res = new HttpJsonResult();
+            res.statusCode = code;
+            res.retryAfter = conn.getHeaderField("Retry-After");
+            res.body = readLimitedBody(code >= 400 ? conn.getErrorStream() : conn.getInputStream(), 512 * 1024);
+            return res;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static String readLimitedBody(InputStream is, int maxBytes) {

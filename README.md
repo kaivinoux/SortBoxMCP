@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="build/icon.png" width="120" height="120" alt="IA For EveryOne — SortBox E-Mail" />
+  <img src="build/icon.png" width="120" height="120" alt="AI For EveryOne — SortBox E-Mail" />
 </p>
 
-<h1 align="center">IA For EveryOne — SortBox E-Mail (Windows & Android)</h1>
+<h1 align="center">AI For EveryOne — SortBox E-Mail (Windows & Android)</h1>
 
 <p align="center">
   <strong><a href="#english">English</a></strong> · <strong><a href="#français">Français</a></strong>
@@ -16,13 +16,13 @@ A **100% local** application (Windows & Android) to connect any mailbox (*Orange
 
 ### Quick Download (Windows)
 
-Download the latest release from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page, extract the folder (or run the Windows installer), and launch `IA For EveryOne — SortBox E-Mail.exe`.
+Download the latest release from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page, extract the folder (or run the Windows installer), and launch `AI For EveryOne — SortBox E-Mail.exe`.
 
 > **Code Signing:** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). *(Integration in progress — see [SIGNING.md](SIGNING.md); until signing is active on a release, Windows Defender SmartScreen or Smart App Control may block the executable.)*
 
 ### Quick Download (Android `.apk`)
 
-Download `IA-For-EveryOne-SortBox-Email-Android.apk` from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page (`android-v*` tag, e.g. [android-v0.2.2](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.2)) or from the [Android APK](.github/workflows/android.yml) workflow artifacts, then open the `.apk` file on your Android phone (allow installing from unknown sources if Android prompts you).
+Download `AI-For-EveryOne-SortBox-Email-Android.apk` from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page (`android-v*` tag, e.g. [android-v0.2.3](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.3)) or from the [Android APK](.github/workflows/android.yml) workflow artifacts, then open the `.apk` file on your Android phone (allow installing from unknown sources if Android prompts you).
 
 - **100% local on the phone:** secrets encrypted with **Android Keystore (`AES-256-GCM`)**, local SQLite index on the device, Android cloud backup disabled (`allowBackup=false`).
 - **Same sorting workflow:** direct IMAP connection (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, 1-click Outlook/Hotmail OAuth2), no-AI sender grouping, 1-click verified newsletter unsubscribe, account manager, Dry-Run preview, batched waves, Undo, and Copy-Paste / API AI mode. *(The local MCP server remains exclusive to the Windows desktop version.)*
@@ -43,6 +43,8 @@ Download `IA-For-EveryOne-SortBox-Email-Android.apk` from the [Releases](https:/
 4. **Local MCP Server — Windows Only (Tier 3)**:
    - Streamable HTTP transport (`http://127.0.0.1:3847/mcp`) and `--mcp-stdio` mode.
    - Tools: `list_accounts`, `list_folders`, `audit_summary`, `search_emails`, `propose_sort_plan`, `apply_sort_plan` (gated by visual UI approval by default).
+5. **Free Email Leak Check**:
+   - Manual, opt-in breach verification powered by the free public **XposedOrNot** API (Windows & Android, never automatic), plus quick links to Have I Been Pwned and Mozilla Monitor.
 
 ### Development & Packaging Commands
 
@@ -68,7 +70,7 @@ npm.cmd run dist:win
 npm.cmd run cap:sync
 ```
 
-> Note: the `zip` target produces `release/v0.1.5/win-unpacked/IA For EveryOne — SortBox E-Mail.exe` and `release/v0.1.5/IA-For-EveryOne-SortBox-Email-0.1.5-win.zip` without triggering Windows blocks on unsigned NSIS temporary binaries. To generate an NSIS `Setup.exe` (such as with a signing certificate), run `.\node_modules\.bin\electron-builder.cmd --win nsis`.
+> Note: the `zip` target produces `release/v0.1.6/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` and `release/v0.1.6/AI-For-EveryOne-SortBox-Email-0.1.6-win.zip` without triggering Windows blocks on unsigned NSIS temporary binaries. To generate an NSIS `Setup.exe` (such as with a signing certificate), run `.\node_modules\.bin\electron-builder.cmd --win nsis`.
 
 ### Code Signing Policy
 
@@ -79,7 +81,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ### Privacy Policy
 
-- **100% Local Execution:** `IA For EveryOne — SortBox E-Mail` runs locally on your Windows or Android device. No telemetry, analytics, or user email data is ever sent to the developer or any third-party backend operated by the project.
+- **100% Local Execution:** `AI For EveryOne — SortBox E-Mail` runs locally on your Windows or Android device. No telemetry, analytics, or user email data is ever sent to the developer or any third-party backend operated by the project.
 - **Credential Security:** Mail passwords and OAuth tokens are encrypted locally using Windows DPAPI (`electron.safeStorage`) on Windows or Android Keystore (`AES-256-GCM`) on Android, and never leave your device except to authenticate directly with the email provider you configured.
 - **Optional AI Features:** AI prompts are only sent if you explicitly choose to copy-paste an anonymized sender summary or configure your own local Ollama instance or personal API key.
 - **Full Policy:** [PRIVACY.md](PRIVACY.md)
@@ -92,13 +94,13 @@ Application **100 % locale** (Windows et téléphone Android) pour connecter n'i
 
 ### Téléchargement rapide (Windows)
 
-Télécharge la dernière version depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases), extrais le dossier (ou lance l'installeur Windows) et démarre `IA For EveryOne — SortBox E-Mail.exe`.
+Télécharge la dernière version depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases), extrais le dossier (ou lance l'installeur Windows) et démarre `AI For EveryOne — SortBox E-Mail.exe`.
 
 > **Signature de code :** Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). *(Intégration en cours d'activation — voir [SIGNING.md](SIGNING.md) ; tant que la signature n'est pas encore active sur une release, Windows Defender SmartScreen ou Smart App Control peuvent bloquer l'exécutable).*
 
 ### Téléchargement rapide (Android `.apk`)
 
-Télécharge le fichier `IA-For-EveryOne-SortBox-Email-Android.apk` depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) (tag `android-v*`, par ex. [android-v0.2.2](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.2)) ou depuis les artefacts du workflow [Android APK](.github/workflows/android.yml), puis ouvre le fichier `.apk` sur ton téléphone Android (autorise l'installation d'applications de source inconnue si Android le demande).
+Télécharge le fichier `AI-For-EveryOne-SortBox-Email-Android.apk` depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) (tag `android-v*`, par ex. [android-v0.2.3](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.3)) ou depuis les artefacts du workflow [Android APK](.github/workflows/android.yml), puis ouvre le fichier `.apk` sur ton téléphone Android (autorise l'installation d'applications de source inconnue si Android le demande).
 
 - **100 % local sur le téléphone :** secrets chiffrés via **Android Keystore (`AES-256-GCM`)**, index SQLite local sur l'appareil, sauvegarde cloud Android désactivée (`allowBackup=false`).
 - **Mêmes outils de tri :** connexion directe IMAP (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, Outlook / Hotmail OAuth2 en 1 clic), groupement par expéditeur sans IA, désinscription newsletter vérifiée, gestionnaire de comptes, aperçu Dry-Run, exécution par vagues, Undo et mode IA Copier-Coller / API. *(Le serveur MCP local reste spécifique à la version PC Windows.)*
@@ -119,6 +121,8 @@ Télécharge le fichier `IA-For-EveryOne-SortBox-Email-Android.apk` depuis la pa
 4. **Serveur MCP local — Windows uniquement (Niveau 3)** :
    - Transport Streamable HTTP (`http://127.0.0.1:3847/mcp`) et mode `--mcp-stdio`.
    - Outils : `list_accounts`, `list_folders`, `audit_summary`, `search_emails`, `propose_sort_plan`, `apply_sort_plan` (bloqué par défaut derrière validation visuelle UI).
+5. **Vérification gratuite de fuites d'e-mails** :
+   - Vérification manuelle (sur clic uniquement, jamais automatique) via l'API publique gratuite **XposedOrNot** (Windows et Android), plus accès direct vers Have I Been Pwned et Mozilla Monitor.
 
 ### Commandes de développement & packaging
 
@@ -144,7 +148,7 @@ npm.cmd run dist:win
 npm.cmd run cap:sync
 ```
 
-> Note : la cible `zip` produit `release/v0.1.5/win-unpacked/IA For EveryOne — SortBox E-Mail.exe` et `release/v0.1.5/IA-For-EveryOne-SortBox-Email-0.1.5-win.zip` sans déclencher le blocage Windows sur les binaires temporaires NSIS non signés. Pour générer un `Setup.exe` NSIS (notamment avec certificat de signature), lance `.\node_modules\.bin\electron-builder.cmd --win nsis`.
+> Note : la cible `zip` produit `release/v0.1.6/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` et `release/v0.1.6/AI-For-EveryOne-SortBox-Email-0.1.6-win.zip` sans déclencher le blocage Windows sur les binaires temporaires NSIS non signés. Pour générer un `Setup.exe` NSIS (notamment avec certificat de signature), lance `.\node_modules\.bin\electron-builder.cmd --win nsis`.
 
 ### Politique de signature de code
 
@@ -155,7 +159,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ### Politique de confidentialité
 
-- **Exécution 100 % locale :** `IA For EveryOne — SortBox E-Mail` tourne localement sur ton PC Windows ou ton téléphone Android. Aucune télémétrie, analytics ou donnée email n'est jamais envoyée au développeur ou à un serveur tiers exploité par le projet.
+- **Exécution 100 % locale :** `AI For EveryOne — SortBox E-Mail` tourne localement sur ton PC Windows ou ton téléphone Android. Aucune télémétrie, analytics ou donnée email n'est jamais envoyée au développeur ou à un serveur tiers exploité par le projet.
 - **Sécurité des identifiants :** les mots de passe mail et tokens OAuth sont chiffrés localement via Windows DPAPI (`electron.safeStorage`) sur Windows ou Android Keystore (`AES-256-GCM`) sur Android, et ne quittent jamais l'appareil sauf pour s'authentifier directement auprès du fournisseur mail configuré.
 - **Fonctions IA optionnelles :** aucun prompt n'est envoyé tant que tu ne copies-colles pas volontairement un résumé anonymisé ou ne configures pas ton propre serveur Ollama local ou ta clé API personnelle.
 - **Politique complète :** [PRIVACY.md](PRIVACY.md)

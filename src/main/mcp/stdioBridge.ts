@@ -16,6 +16,8 @@ function findRuntimeInfo(): {
     path.join(process.env.USERPROFILE || process.cwd(), "AppData", "Roaming");
 
   const candidates = [
+    path.join(appData, "AI For EveryOne — SortBox E-Mail"),
+    path.join(appData, "ai-for-everyone-sortbox-email"),
     path.join(appData, "IA For EveryOne — SortBox E-Mail"),
     path.join(appData, "ia-for-everyone-sortbox-email"),
     path.join(appData, "SortBox MCP"),
@@ -49,7 +51,7 @@ function findRuntimeInfo(): {
   }
 
   return {
-    dbPath: path.join(appData, "IA For EveryOne — SortBox E-Mail", "sortbox.sqlite"),
+    dbPath: path.join(appData, "AI For EveryOne — SortBox E-Mail", "sortbox.sqlite"),
   };
 }
 

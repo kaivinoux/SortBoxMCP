@@ -31,7 +31,13 @@ describe("i18n multi-language support", () => {
     for (const { code } of SUPPORTED_LANGUAGES) {
       const bundle = getMessages(code);
       expect(bundle.header.addMailboxBtn.length).toBeGreaterThan(2);
+      expect(bundle.onboarding.title).toContain("AI For EveryOne — SortBox E-Mail");
+      expect(bundle.onboarding.title).not.toContain("IA For EveryOne");
       expect(bundle.triage.title.length).toBeGreaterThan(5);
+      expect(bundle.tabs.leaks.length).toBeGreaterThan(3);
+      expect(bundle.tabs.mobileLeaks.length).toBeGreaterThan(2);
+      expect(bundle.leaks.title.length).toBeGreaterThan(5);
+      expect(bundle.leaks.privacyNotice).toContain("XposedOrNot");
       expect(formatDestinationLabel(SPECIAL_TRASH, code)).not.toBe(SPECIAL_TRASH);
       expect(formatDestinationLabel(SPECIAL_JUNK, code)).not.toBe(SPECIAL_JUNK);
       expect(formatDestinationLabel(SPECIAL_ARCHIVE, code)).not.toBe(SPECIAL_ARCHIVE);

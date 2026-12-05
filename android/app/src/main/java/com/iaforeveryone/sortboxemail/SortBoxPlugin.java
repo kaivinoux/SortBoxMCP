@@ -1202,4 +1202,21 @@ public class SortBoxPlugin extends Plugin {
         }
         call.resolve();
     }
+
+    @PluginMethod
+    public void httpGetJson(PluginCall call) {
+        String rawUrl = call.getString("url", "");
+        executor.execute(() -> {
+            try {
+                AndroidImapEngine.HttpJsonResult res = AndroidImapEngine.fetchAllowedJson(rawUrl);
+                JSObject out = new JSObject();
+                out.put("status", res.statusCode);
+                out.put("body", res.body != null ? res.body : "");
+                out.put("retryAfter", res.retryAfter != null ? res.retryAfter : JSONObject.NULL);
+                call.resolve(out);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
 }

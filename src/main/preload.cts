@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type {
   AddAccountInput,
   AppSettings,
+  EmailLeakCheckResult,
   McpActivityEvent,
   PlanApplyProgressEvent,
   SenderGroup,
@@ -122,6 +123,10 @@ const api = {
   },
   app: {
     openExternal: (url: string) => ipcRenderer.invoke("app:openExternal", url),
+  },
+  security: {
+    checkEmailLeaks: (email: string): Promise<EmailLeakCheckResult> =>
+      ipcRenderer.invoke("security:checkEmailLeaks", email),
   },
   events: {
     onSyncProgress: (cb: (ev: SyncProgressEvent) => void) => {
