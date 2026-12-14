@@ -7,6 +7,9 @@ export interface ProviderPreset {
   imapHost: string;
   imapPort: number;
   imapSecure: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
   recommendedAuth: AuthMode;
   supportedAuths: AuthMode[];
   guideTitle: string;
@@ -25,6 +28,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.orange.fr",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.orange.fr",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion Orange Mail (IMAP)",
@@ -45,6 +51,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.gmail.com",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.gmail.com",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password", "gmail_oauth_byo"],
     guideTitle: "Connexion Gmail sans audit Google",
@@ -65,6 +74,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "outlook.office365.com",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.office365.com",
+    smtpPort: 587,
+    smtpSecure: false,
     recommendedAuth: "microsoft_oauth",
     supportedAuths: ["microsoft_oauth", "imap_password"],
     guideTitle: "Connexion Microsoft OAuth2 (1 clic)",
@@ -84,6 +96,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.free.fr",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.free.fr",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion Free Mail",
@@ -103,6 +118,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.sfr.fr",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.sfr.fr",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion SFR Mail",
@@ -122,6 +140,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.laposte.net",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.laposte.net",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion LaPoste.net",
@@ -139,6 +160,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "ssl0.ovh.net",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "ssl0.ovh.net",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion OVH Mail",
@@ -158,6 +182,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.mail.me.com",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.mail.me.com",
+    smtpPort: 587,
+    smtpSecure: false,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion iCloud Mail",
@@ -176,6 +203,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "imap.mail.yahoo.com",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "smtp.mail.yahoo.com",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion Yahoo Mail",
@@ -193,6 +223,9 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     imapHost: "",
     imapPort: 993,
     imapSecure: true,
+    smtpHost: "",
+    smtpPort: 465,
+    smtpSecure: true,
     recommendedAuth: "imap_password",
     supportedAuths: ["imap_password"],
     guideTitle: "Connexion IMAP générique",
@@ -223,6 +256,66 @@ export function detectProviderFromEmail(email: string): ProviderPreset {
   return {
     ...PROVIDER_PRESETS.custom,
     imapHost: domain ? `imap.${domain}` : "",
+    smtpHost: domain ? `smtp.${domain}` : "",
+  };
+}
+
+export interface ResolvedSmtpConfig {
+  host: string;
+  port: number;
+  secure: boolean;
+}
+
+export function deriveDefaultSmtpHost(imapHost: string, email = ""): string {
+  const cleanImap = imapHost.trim();
+  if (cleanImap) {
+    if (/^imap\./i.test(cleanImap)) {
+      return cleanImap.replace(/^imap\./i, "smtp.");
+    }
+    if (/^pop\d?\./i.test(cleanImap)) {
+      return cleanImap.replace(/^pop\d?\./i, "smtp.");
+    }
+    return cleanImap;
+  }
+  const at = email.trim().lastIndexOf("@");
+  const domain = at !== -1 ? email.trim().slice(at + 1).toLowerCase() : "";
+  return domain ? `smtp.${domain}` : "";
+}
+
+export function resolveSmtpConfig(account: {
+  email?: string;
+  provider: ProviderId;
+  imapHost: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
+}): ResolvedSmtpConfig {
+  const explicitHost = (account.smtpHost ?? "").trim();
+  if (explicitHost) {
+    const port =
+      account.smtpPort && account.smtpPort > 0
+        ? account.smtpPort
+        : account.smtpSecure === false
+          ? 587
+          : 465;
+    const secure =
+      account.smtpSecure !== undefined ? account.smtpSecure : port === 465;
+    return { host: explicitHost, port, secure };
+  }
+
+  const preset = PROVIDER_PRESETS[account.provider];
+  if (preset && preset.smtpHost) {
+    return {
+      host: preset.smtpHost,
+      port: preset.smtpPort,
+      secure: preset.smtpSecure,
+    };
+  }
+
+  return {
+    host: deriveDefaultSmtpHost(account.imapHost, account.email),
+    port: account.smtpPort && account.smtpPort > 0 ? account.smtpPort : 465,
+    secure: account.smtpSecure !== undefined ? account.smtpSecure : true,
   };
 }
 

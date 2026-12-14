@@ -6,7 +6,25 @@ export interface OAuthTokenResult {
   refreshToken: string;
   expiresAt: number;
   email?: string;
+  hasSmtpScope?: boolean;
 }
+
+const MICROSOFT_IMAP_SCOPES = [
+  "https://outlook.office.com/IMAP.AccessAsUser.All",
+  "offline_access",
+  "openid",
+  "email",
+  "profile",
+].join(" ");
+
+const MICROSOFT_ALL_SCOPES = [
+  "https://outlook.office.com/IMAP.AccessAsUser.All",
+  "https://outlook.office.com/SMTP.Send",
+  "offline_access",
+  "openid",
+  "email",
+  "profile",
+].join(" ");
 
 function base64UrlEncode(buf: Buffer): string {
   return buf
@@ -55,13 +73,7 @@ export async function runMicrosoftPkceLogin(params: {
 
   const { verifier, challenge } = createPkcePair();
   const state = base64UrlEncode(crypto.randomBytes(16));
-  const scopes = [
-    "https://outlook.office.com/IMAP.AccessAsUser.All",
-    "offline_access",
-    "openid",
-    "email",
-    "profile",
-  ].join(" ");
+  const scopes = MICROSOFT_ALL_SCOPES;
 
   return new Promise<OAuthTokenResult>((resolve, reject) => {
     let settled = false;
@@ -84,12 +96,19 @@ export async function runMicrosoftPkceLogin(params: {
           return;
         }
 
+        const escapeErr = (raw: string) =>
+          raw
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+
         const error = reqUrl.searchParams.get("error");
         const errorDesc = reqUrl.searchParams.get("error_description");
         if (error) {
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
           res.end(
-            `<h2>Autorisation annulée</h2><p>${errorDesc || error}</p><p>Tu peux fermer cet onglet.</p>`,
+            `<h2>Autorisation annulée</h2><p>${escapeErr(errorDesc || error)}</p><p>Tu peux fermer cet onglet.</p>`,
           );
           finish(() => reject(new Error(errorDesc || error)));
           return;
@@ -130,7 +149,7 @@ export async function runMicrosoftPkceLogin(params: {
             tokenJson.error_description || tokenJson.error || "Échec token OAuth2",
           );
           res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(`<h2>Erreur Microsoft OAuth2</h2><p>${msg}</p>`);
+          res.end(`<h2>Erreur Microsoft OAuth2</h2><p>${escapeErr(msg)}</p>`);
           finish(() => reject(new Error(msg)));
           return;
         }
@@ -151,6 +170,7 @@ export async function runMicrosoftPkceLogin(params: {
                 ? tokenJson.id_token
                 : undefined,
             ),
+            hasSmtpScope: true,
           }),
         );
       } catch (err) {
@@ -196,7 +216,9 @@ export async function runMicrosoftPkceLogin(params: {
 export async function refreshMicrosoftToken(
   clientId: string,
   refreshToken: string,
+  includeSmtp = false,
 ): Promise<OAuthTokenResult> {
+  const scopeStr = includeSmtp ? MICROSOFT_ALL_SCOPES : MICROSOFT_IMAP_SCOPES;
   const resp = await fetch(
     "https://login.microsoftonline.com/common/oauth2/v2.0/token",
     {
@@ -206,8 +228,7 @@ export async function refreshMicrosoftToken(
         client_id: clientId,
         grant_type: "refresh_token",
         refresh_token: refreshToken,
-        scope:
-          "https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid email profile",
+        scope: scopeStr,
       }),
     },
   );
@@ -222,5 +243,6 @@ export async function refreshMicrosoftToken(
     accessToken: String(data.access_token),
     refreshToken: String(data.refresh_token || refreshToken),
     expiresAt: Date.now() + expiresInSec * 1000,
+    hasSmtpScope: includeSmtp,
   };
 }

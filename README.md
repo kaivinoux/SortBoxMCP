@@ -22,13 +22,15 @@ Download the latest release from the [Releases](https://github.com/kaivinoux/Sor
 
 ### Quick Download (Android `.apk`)
 
-Download `AI-For-EveryOne-SortBox-Email-Android.apk` from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page (`android-v*` tag, e.g. [android-v0.2.3](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.3)) or from the [Android APK](.github/workflows/android.yml) workflow artifacts, then open the `.apk` file on your Android phone (allow installing from unknown sources if Android prompts you).
+Download `AI-For-EveryOne-SortBox-Email-Android.apk` from the [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) page (`android-v*` tag, e.g. [android-v0.2.4](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.4)) or from the [Android APK](.github/workflows/android.yml) workflow artifacts, then open the `.apk` file on your Android phone (allow installing from unknown sources if Android prompts you).
 
 - **100% local on the phone:** secrets encrypted with **Android Keystore (`AES-256-GCM`)**, local SQLite index on the device, Android cloud backup disabled (`allowBackup=false`).
-- **Same sorting workflow:** direct IMAP connection (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, 1-click Outlook/Hotmail OAuth2), no-AI sender grouping, 1-click verified newsletter unsubscribe, account manager, Dry-Run preview, batched waves, Undo, and Copy-Paste / API AI mode. *(The local MCP server remains exclusive to the Windows desktop version.)*
+- **Same inbox & sorting workflow:** classic Inbox reader & SMTP compose/reply/forward (with remote images blocked by default), direct IMAP connection (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, 1-click Outlook/Hotmail OAuth2), no-AI sender grouping, 1-click verified newsletter unsubscribe, account manager, Dry-Run preview, batched waves, Undo, and Copy-Paste / API AI mode. *(The local MCP server remains exclusive to the Windows desktop version.)*
 
 ### Features
 
+0. **Inbox & Mail Reader (`0. Inbox & Mail`)**:
+   - Browse mailbox folders, read emails on demand in a sanitized HTML viewer (remote tracking images blocked by default), toggle read/unread or star flags, move or trash messages, and compose, reply, or forward locally via SMTP.
 1. **Multi-Account & Local Hardware Encryption**:
    - Automatic IMAP domain detection with step-by-step guides for app passwords (Orange, Gmail, iCloud, Yahoo, Free, OVH, etc.).
    - Local OAuth2 PKCE login for Microsoft (Outlook / Hotmail / M365).
@@ -70,7 +72,7 @@ npm.cmd run dist:win
 npm.cmd run cap:sync
 ```
 
-> Note: the `zip` target produces `release/v0.1.6/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` and `release/v0.1.6/AI-For-EveryOne-SortBox-Email-0.1.6-win.zip` without triggering Windows blocks on unsigned NSIS temporary binaries. To generate an NSIS `Setup.exe` (such as with a signing certificate), run `.\node_modules\.bin\electron-builder.cmd --win nsis`.
+> Note: the `zip` target produces `release/v0.1.7/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` and `release/v0.1.7/AI-For-EveryOne-SortBox-Email-0.1.7-win.zip` without triggering Windows blocks on unsigned NSIS temporary binaries. To generate an NSIS `Setup.exe` (such as with a signing certificate), run `.\node_modules\.bin\electron-builder.cmd --win nsis`.
 
 ### Code Signing Policy
 
@@ -100,13 +102,15 @@ Télécharge la dernière version depuis la page [Releases](https://github.com/k
 
 ### Téléchargement rapide (Android `.apk`)
 
-Télécharge le fichier `AI-For-EveryOne-SortBox-Email-Android.apk` depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) (tag `android-v*`, par ex. [android-v0.2.3](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.3)) ou depuis les artefacts du workflow [Android APK](.github/workflows/android.yml), puis ouvre le fichier `.apk` sur ton téléphone Android (autorise l'installation d'applications de source inconnue si Android le demande).
+Télécharge le fichier `AI-For-EveryOne-SortBox-Email-Android.apk` depuis la page [Releases](https://github.com/kaivinoux/SortBoxMCP/releases) (tag `android-v*`, par ex. [android-v0.2.4](https://github.com/kaivinoux/SortBoxMCP/releases/tag/android-v0.2.4)) ou depuis les artefacts du workflow [Android APK](.github/workflows/android.yml), puis ouvre le fichier `.apk` sur ton téléphone Android (autorise l'installation d'applications de source inconnue si Android le demande).
 
 - **100 % local sur le téléphone :** secrets chiffrés via **Android Keystore (`AES-256-GCM`)**, index SQLite local sur l'appareil, sauvegarde cloud Android désactivée (`allowBackup=false`).
-- **Mêmes outils de tri :** connexion directe IMAP (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, Outlook / Hotmail OAuth2 en 1 clic), groupement par expéditeur sans IA, désinscription newsletter vérifiée, gestionnaire de comptes, aperçu Dry-Run, exécution par vagues, Undo et mode IA Copier-Coller / API. *(Le serveur MCP local reste spécifique à la version PC Windows.)*
+- **Mêmes outils de messagerie et de tri :** lecture classique de la boîte mail et envoi/réponse SMTP (avec images distantes bloquées par défaut), connexion directe IMAP (Orange, Gmail App Password, Free, SFR, La Poste, OVH, iCloud, Yahoo, Outlook / Hotmail OAuth2 en 1 clic), groupement par expéditeur sans IA, désinscription newsletter vérifiée, gestionnaire de comptes, aperçu Dry-Run, exécution par vagues, Undo et mode IA Copier-Coller / API. *(Le serveur MCP local reste spécifique à la version PC Windows.)*
 
 ### Fonctionnalités
 
+0. **Boîte mail & lecture (`0. Boîte mail`)** :
+   - Parcours des dossiers IMAP, lecture à la demande via un lecteur HTML nettoyé (traceurs et images distantes bloqués par défaut), marquage lu/non lu ou suivi, déplacement/corbeille et rédaction / réponse / transfert en local via SMTP.
 1. **Multi-boîtes & Chiffrement local matériel** :
    - Auto-détection IMAP par domaine avec guides pas-à-pas pour mots de passe d'application (Orange, Gmail, iCloud, Yahoo, Free, OVH...).
    - Connexion OAuth2 PKCE locale pour Microsoft (Outlook / Hotmail / M365).
@@ -148,7 +152,7 @@ npm.cmd run dist:win
 npm.cmd run cap:sync
 ```
 
-> Note : la cible `zip` produit `release/v0.1.6/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` et `release/v0.1.6/AI-For-EveryOne-SortBox-Email-0.1.6-win.zip` sans déclencher le blocage Windows sur les binaires temporaires NSIS non signés. Pour générer un `Setup.exe` NSIS (notamment avec certificat de signature), lance `.\node_modules\.bin\electron-builder.cmd --win nsis`.
+> Note : la cible `zip` produit `release/v0.1.7/win-unpacked/AI For EveryOne — SortBox E-Mail.exe` et `release/v0.1.7/AI-For-EveryOne-SortBox-Email-0.1.7-win.zip` sans déclencher le blocage Windows sur les binaires temporaires NSIS non signés. Pour générer un `Setup.exe` NSIS (notamment avec certificat de signature), lance `.\node_modules\.bin\electron-builder.cmd --win nsis`.
 
 ### Politique de signature de code
 

@@ -24,8 +24,10 @@ import org.json.JSONObject;
 public class AndroidMicrosoftOAuth {
     public static final String DEFAULT_MICROSOFT_CLIENT_ID =
         "b038a8f9-be23-4b78-9221-3d60bdf79004";
-    private static final String SCOPES =
+    private static final String IMAP_SCOPES =
         "https://outlook.office.com/IMAP.AccessAsUser.All offline_access openid email profile";
+    private static final String ALL_SCOPES =
+        "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access openid email profile";
 
     public static String resolveClientId(String overrideClientId, String savedClientId) {
         if (overrideClientId != null && !overrideClientId.trim().isEmpty()) {
@@ -48,6 +50,7 @@ public class AndroidMicrosoftOAuth {
         public String refreshToken;
         public long expiresAt;
         public String email;
+        public boolean hasSmtpScope;
     }
 
     private static String randomUrlSafe(int bytes) {
@@ -98,7 +101,7 @@ public class AndroidMicrosoftOAuth {
             authUrl.append("&response_type=code");
             authUrl.append("&redirect_uri=").append(URLEncoder.encode(redirectUri, "UTF-8"));
             authUrl.append("&response_mode=query");
-            authUrl.append("&scope=").append(URLEncoder.encode(SCOPES, "UTF-8"));
+            authUrl.append("&scope=").append(URLEncoder.encode(ALL_SCOPES, "UTF-8"));
             authUrl.append("&state=").append(URLEncoder.encode(state, "UTF-8"));
             authUrl.append("&code_challenge=").append(URLEncoder.encode(challenge, "UTF-8"));
             authUrl.append("&code_challenge_method=S256");
@@ -125,7 +128,8 @@ public class AndroidMicrosoftOAuth {
                     Map<String, String> query = parseQuery(reqPath);
                     if (query.containsKey("error")) {
                         String err = query.get("error_description") != null ? query.get("error_description") : query.get("error");
-                        writeHttp(client, 400, "<h2>Autorisation annulée</h2><p>" + err + "</p>");
+                        String safeErr = err == null ? "" : err.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+                        writeHttp(client, 400, "<h2>Autorisation annulée</h2><p>" + safeErr + "</p>");
                         throw new IllegalStateException(err);
                     }
                     String code = query.get("code");
@@ -135,7 +139,8 @@ public class AndroidMicrosoftOAuth {
                     }
 
                     TokenResult tokens = exchangeToken(clientId.trim(), code, redirectUri, verifier);
-                    writeHttp(client, 200, "<h2>Connexion réussie à SortBox E-Mail !</h2><p>Tu peux revenir dans l'application.</p>");
+                    tokens.hasSmtpScope = true;
+                    writeHttp(client, 200, "<h2>Connexion réussie à AI For EveryOne — SortBox E-Mail !</h2><p>Tu peux revenir dans l'application.</p>");
                     return tokens;
                 }
             }
@@ -149,17 +154,26 @@ public class AndroidMicrosoftOAuth {
             "&code=" + URLEncoder.encode(code, "UTF-8") +
             "&redirect_uri=" + URLEncoder.encode(redirectUri, "UTF-8") +
             "&code_verifier=" + URLEncoder.encode(verifier, "UTF-8") +
-            "&scope=" + URLEncoder.encode(SCOPES, "UTF-8");
-        return postTokenRequest(body);
+            "&scope=" + URLEncoder.encode(ALL_SCOPES, "UTF-8");
+        TokenResult res = postTokenRequest(body);
+        res.hasSmtpScope = true;
+        return res;
     }
 
     public static TokenResult refreshToken(String clientId, String refreshToken) throws Exception {
+        return refreshToken(clientId, refreshToken, false);
+    }
+
+    public static TokenResult refreshToken(String clientId, String refreshToken, boolean includeSmtp) throws Exception {
+        String scopes = includeSmtp ? ALL_SCOPES : IMAP_SCOPES;
         String body =
             "client_id=" + URLEncoder.encode(clientId, "UTF-8") +
             "&grant_type=refresh_token" +
             "&refresh_token=" + URLEncoder.encode(refreshToken, "UTF-8") +
-            "&scope=" + URLEncoder.encode(SCOPES, "UTF-8");
-        return postTokenRequest(body);
+            "&scope=" + URLEncoder.encode(scopes, "UTF-8");
+        TokenResult res = postTokenRequest(body);
+        res.hasSmtpScope = includeSmtp;
+        return res;
     }
 
     private static TokenResult postTokenRequest(String formBody) throws Exception {

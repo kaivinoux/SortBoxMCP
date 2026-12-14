@@ -21,6 +21,9 @@ export interface MailAccount {
   imapHost: string;
   imapPort: number;
   imapSecure: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
   createdAt: string;
   lastSyncAt: string | null;
   lastSyncStatus: "idle" | "syncing" | "ok" | "error";
@@ -36,6 +39,9 @@ export interface AddAccountInput {
   imapHost: string;
   imapPort: number;
   imapSecure: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
   secret?: string; // App password or IMAP password
 }
 
@@ -47,6 +53,9 @@ export interface UpdateAccountInput {
   imapHost?: string;
   imapPort?: number;
   imapSecure?: boolean;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
   secret?: string; // Optional replacement password
   clearSecret?: boolean;
 }
@@ -270,4 +279,89 @@ export interface EmailLeakCheckResult {
   errorMessage?: string;
   providerName: "XposedOrNot";
   providerUrl: string;
+}
+
+export type InboxFilterMode = "all" | "unread" | "flagged" | "newsletter";
+
+export interface InboxMessageQueryOptions {
+  accountId?: string;
+  folderPath?: string;
+  search?: string;
+  filter?: InboxFilterMode;
+  limit?: number;
+  offset?: number;
+}
+
+export interface InboxMessageListResult {
+  items: EmailHeaderRecord[];
+  total: number;
+  unreadTotal: number;
+}
+
+export interface EmailAttachmentMeta {
+  id: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  inline: boolean;
+  contentId?: string;
+}
+
+export interface EmailMessageDetail {
+  accountId: string;
+  folderPath: string;
+  uid: number;
+  messageId: string;
+  fromRaw: string;
+  fromName: string;
+  fromAddr: string;
+  toRaw: string;
+  ccRaw: string;
+  replyToRaw: string;
+  subject: string;
+  dateIso: string;
+  dateTs: number;
+  sizeBytes: number;
+  seen: boolean;
+  flagged: boolean;
+  hasUnsubscribe: boolean;
+  unsubscribeUrl: string | null;
+  unsubscribeMailto?: string | null;
+  unsubscribeOneClick?: boolean;
+  textBody: string;
+  htmlBody: string;
+  hasExternalImages: boolean;
+  attachments: EmailAttachmentMeta[];
+}
+
+export interface ComposeAttachmentInput {
+  filename: string;
+  contentBase64: string;
+  contentType?: string;
+}
+
+export interface SendEmailInput {
+  accountId: string;
+  to: string;
+  cc?: string;
+  bcc?: string;
+  subject: string;
+  textBody: string;
+  inReplyTo?: string;
+  references?: string;
+  attachments?: ComposeAttachmentInput[];
+}
+
+export interface SendEmailResult {
+  ok: true;
+  messageId: string;
+  appendedToSent: boolean;
+}
+
+export interface UpdateEmailFlagsInput {
+  accountId: string;
+  folderPath: string;
+  uid: number;
+  seen?: boolean;
+  flagged?: boolean;
 }

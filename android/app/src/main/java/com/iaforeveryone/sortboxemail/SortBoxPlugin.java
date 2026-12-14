@@ -1,14 +1,23 @@
 package com.iaforeveryone.sortboxemail;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -108,20 +117,23 @@ public class SortBoxPlugin extends Plugin {
                 String imapHost = call.getString("imapHost", "").trim();
                 int imapPort = call.getInt("imapPort", 993);
                 boolean imapSecure = Boolean.TRUE.equals(call.getBoolean("imapSecure", true));
+                String smtpHost = call.getString("smtpHost", "").trim();
+                int smtpPort = call.getInt("smtpPort", 0);
+                boolean smtpSecure = Boolean.TRUE.equals(call.getBoolean("smtpSecure", true));
                 String secret = call.getString("secret", "");
 
                 JSObject existing = db.getAccountByEmail(email);
                 JSObject acc;
                 if (existing != null) {
                     String existingId = existing.getString("id");
-                    acc = db.updateAccount(existingId, label, provider, authMode, imapHost, imapPort, imapSecure);
+                    acc = db.updateAccount(existingId, label, provider, authMode, imapHost, imapPort, imapSecure, smtpHost, smtpPort, smtpSecure);
                     if (secret != null && !secret.isEmpty()) {
                         JSONObject sec = new JSONObject();
                         sec.put("password", secret);
                         vault.setSecret(existingId, sec);
                     }
                 } else {
-                    acc = db.createAccount(id, label, email, provider, authMode, imapHost, imapPort, imapSecure);
+                    acc = db.createAccount(id, label, email, provider, authMode, imapHost, imapPort, imapSecure, smtpHost, smtpPort, smtpSecure);
                     if (secret != null && !secret.isEmpty()) {
                         JSONObject sec = new JSONObject();
                         sec.put("password", secret);
@@ -165,8 +177,17 @@ public class SortBoxPlugin extends Plugin {
                 boolean imapSecure = (data != null && data.has("imapSecure") && !data.isNull("imapSecure"))
                     ? data.optBoolean("imapSecure", existing.getBoolean("imapSecure"))
                     : existing.getBoolean("imapSecure");
+                String smtpHost = (data != null && data.has("smtpHost") && !data.isNull("smtpHost"))
+                    ? data.optString("smtpHost", "")
+                    : null;
+                int smtpPort = (data != null && data.has("smtpPort") && !data.isNull("smtpPort"))
+                    ? data.optInt("smtpPort", 0)
+                    : -1;
+                boolean smtpSecure = (data != null && data.has("smtpSecure") && !data.isNull("smtpSecure"))
+                    ? data.optBoolean("smtpSecure", true)
+                    : existing.optBoolean("smtpSecure", true);
 
-                JSObject updated = db.updateAccount(id, label, provider, authMode, imapHost, imapPort, imapSecure);
+                JSObject updated = db.updateAccount(id, label, provider, authMode, imapHost, imapPort, imapSecure, smtpHost, smtpPort, smtpSecure);
                 boolean clearSecret = Boolean.TRUE.equals(call.getBoolean("clearSecret", false));
                 String secret = call.getString("secret", "");
                 if (clearSecret) {
@@ -218,17 +239,19 @@ public class SortBoxPlugin extends Plugin {
         if ("microsoft_oauth".equals(authMode)) {
             long expiresAt = sec.optLong("expiresAt", 0L);
             String refreshToken = sec.optString("refreshToken", "");
+            boolean hasSmtpScope = sec.optBoolean("hasSmtpScope", false);
             String clientId = AndroidMicrosoftOAuth.resolveClientId(
                 null,
                 db.getSettings().optString("microsoftClientId", "")
             );
             if (expiresAt > 0 && System.currentTimeMillis() > expiresAt - 120_000L && !refreshToken.isEmpty()) {
-                AndroidMicrosoftOAuth.TokenResult refreshed = AndroidMicrosoftOAuth.refreshToken(clientId, refreshToken);
+                AndroidMicrosoftOAuth.TokenResult refreshed = AndroidMicrosoftOAuth.refreshToken(clientId, refreshToken, hasSmtpScope);
                 sec.put("accessToken", refreshed.accessToken);
                 if (refreshed.refreshToken != null && !refreshed.refreshToken.isEmpty()) {
                     sec.put("refreshToken", refreshed.refreshToken);
                 }
                 sec.put("expiresAt", refreshed.expiresAt);
+                sec.put("hasSmtpScope", hasSmtpScope);
                 vault.setSecret(accountId, sec);
             }
             return sec.optString("accessToken", "");
@@ -288,6 +311,7 @@ public class SortBoxPlugin extends Plugin {
                 sec.put("accessToken", tokens.accessToken);
                 sec.put("refreshToken", tokens.refreshToken);
                 sec.put("expiresAt", tokens.expiresAt);
+                sec.put("hasSmtpScope", tokens.hasSmtpScope);
                 vault.setSecret(accId, sec);
                 call.resolve(withCredentialStatus(acc));
             } catch (Exception e) {
@@ -348,6 +372,175 @@ public class SortBoxPlugin extends Plugin {
             JSObject res = new JSObject();
             res.put("items", db.querySenderGroups(accountId, folderPath, search, groupByDomain, limit));
             call.resolve(res);
+        });
+    }
+
+    @PluginMethod
+    public void emailsList(PluginCall call) {
+        String accountId = call.getString("accountId", "all");
+        String folderPath = call.getString("folderPath", "INBOX");
+        String search = call.getString("search", "");
+        String filter = call.getString("filter", "all");
+        int limit = call.getInt("limit", 100);
+        int offset = call.getInt("offset", 0);
+        executor.execute(() -> {
+            call.resolve(db.listInboxMessages(accountId, folderPath, search, filter, limit, offset));
+        });
+    }
+
+    @PluginMethod
+    public void emailsGetBody(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                String accountId = call.getString("accountId", "");
+                String folderPath = call.getString("folderPath", "INBOX");
+                long uid = call.getLong("uid", 0L);
+                boolean markSeen = Boolean.TRUE.equals(call.getBoolean("markSeen", false));
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                JSObject detail = imap.fetchMessageDetail(db, acc, secret, folderPath, uid, markSeen);
+                call.resolve(detail);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void emailsSetFlags(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                String accountId = call.getString("accountId", "");
+                String folderPath = call.getString("folderPath", "INBOX");
+                long uid = call.getLong("uid", 0L);
+                JSObject data = call.getData();
+                Boolean seen = (data != null && data.has("seen") && !data.isNull("seen"))
+                    ? data.optBoolean("seen") : null;
+                Boolean flagged = (data != null && data.has("flagged") && !data.isNull("flagged"))
+                    ? data.optBoolean("flagged") : null;
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                imap.setMessageFlags(db, acc, secret, folderPath, uid, seen, flagged);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void emailsMoveSingle(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                String accountId = call.getString("accountId", "");
+                String sourceFolder = call.getString("sourceFolder", "INBOX");
+                long uid = call.getLong("uid", 0L);
+                String destFolder = call.getString("destFolder", "");
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                String resolvedDest = imap.moveUidsInWaves(
+                    acc, secret, sourceFolder, destFolder,
+                    Collections.singletonList(uid), 100, 0
+                );
+                if (!resolvedDest.equalsIgnoreCase(sourceFolder)) {
+                    db.removeMovedEmails(accountId, sourceFolder, Collections.singletonList(uid));
+                }
+                JSObject res = new JSObject();
+                res.put("movedCount", resolvedDest.equalsIgnoreCase(sourceFolder) ? 0 : 1);
+                res.put("destUids", new JSArray());
+                res.put("resolvedDest", resolvedDest);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void emailsDeleteForever(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                String accountId = call.getString("accountId", "");
+                String folderPath = call.getString("folderPath", "");
+                long uid = call.getLong("uid", 0L);
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                imap.deleteMessagePermanently(db, acc, secret, folderPath, uid);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void emailsSaveAttachment(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                String accountId = call.getString("accountId", "");
+                String folderPath = call.getString("folderPath", "INBOX");
+                long uid = call.getLong("uid", 0L);
+                String attachmentId = call.getString("attachmentId", "0");
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                AndroidImapEngine.AttachmentBinary att = imap.getAttachmentBinary(acc, secret, folderPath, uid, attachmentId);
+                String safeName = (att.filename != null ? att.filename : "piece-jointe")
+                    .replaceAll("[\\\\/:*?\"<>|]", "_");
+
+                String savedLabel;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    cv.put(MediaStore.Downloads.MIME_TYPE, att.contentType != null ? att.contentType : "application/octet-stream");
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    ContentResolver resolver = getContext().getContentResolver();
+                    Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (uri == null) throw new IllegalStateException("Impossible de créer le fichier dans Téléchargements.");
+                    try (OutputStream os = resolver.openOutputStream(uri)) {
+                        if (os == null) throw new IllegalStateException("Flux d'écriture indisponible.");
+                        os.write(att.bytes);
+                    }
+                    savedLabel = "Téléchargements/" + safeName;
+                } else {
+                    File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                    if (dir == null) dir = getContext().getFilesDir();
+                    if (!dir.exists()) dir.mkdirs();
+                    File out = new File(dir, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(att.bytes);
+                    }
+                    savedLabel = out.getAbsolutePath();
+                }
+
+                JSObject res = new JSObject();
+                res.put("saved", true);
+                res.put("filePath", savedLabel);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void emailsSend(PluginCall call) {
+        executor.execute(() -> {
+            try {
+                JSObject data = call.getData();
+                String accountId = data != null ? data.optString("accountId", "") : "";
+                JSObject acc = db.getAccount(accountId);
+                if (acc == null) { call.reject("Compte introuvable."); return; }
+                String secret = resolveAccessSecret(acc);
+                JSObject res = imap.sendEmail(acc, secret, data);
+                call.resolve(res);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : e.toString(), e);
+            }
         });
     }
 

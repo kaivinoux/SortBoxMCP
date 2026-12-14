@@ -6,6 +6,7 @@ export interface SecretPayload {
   accessToken?: string;
   refreshToken?: string;
   expiresAt?: number;
+  hasSmtpScope?: boolean;
   customGoogleClientId?: string;
   customGoogleClientSecret?: string;
   aiApiKey?: string;

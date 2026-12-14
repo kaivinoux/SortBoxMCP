@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_MICROSOFT_CLIENT_ID,
   PROVIDER_PRESETS,
+  deriveDefaultSmtpHost,
   detectProviderFromEmail,
   extractCustomMicrosoftClientId,
   resolveMicrosoftClientId,
+  resolveSmtpConfig,
 } from "../src/shared/providers.js";
 
 describe("detectProviderFromEmail", () => {
@@ -57,5 +59,33 @@ describe("detectProviderFromEmail", () => {
     expect(extractCustomMicrosoftClientId("custom-tenant-app-id")).toBe(
       "custom-tenant-app-id",
     );
+  });
+
+  it("resolves SMTP host, port, and TLS mode cleanly for presets and custom hosts", () => {
+    expect(resolveSmtpConfig({ provider: "gmail", imapHost: "imap.gmail.com" })).toEqual({
+      host: "smtp.gmail.com",
+      port: 465,
+      secure: true,
+    });
+    expect(resolveSmtpConfig({ provider: "microsoft", imapHost: "outlook.office365.com" })).toEqual({
+      host: "smtp.office365.com",
+      port: 587,
+      secure: false,
+    });
+    expect(deriveDefaultSmtpHost("imap.mon-domaine.fr")).toBe("smtp.mon-domaine.fr");
+    expect(deriveDefaultSmtpHost("mail.infomaniak.com")).toBe("mail.infomaniak.com");
+    expect(
+      resolveSmtpConfig({
+        provider: "custom",
+        imapHost: "imap.ionos.fr",
+        smtpHost: "smtp.ionos.fr",
+        smtpPort: 587,
+        smtpSecure: false,
+      }),
+    ).toEqual({
+      host: "smtp.ionos.fr",
+      port: 587,
+      secure: false,
+    });
   });
 });

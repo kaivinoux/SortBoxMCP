@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, BrowserWindow, ipcMain, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from "electron";
 import {
   DEFAULT_MICROSOFT_CLIENT_ID,
   detectProviderFromEmail,
@@ -12,8 +12,10 @@ import {
 import type {
   AddAccountInput,
   AppSettings,
+  InboxMessageQueryOptions,
   MailAccount,
   McpActivityEvent,
+  SendEmailInput,
   SenderGroup,
   SenderQueryOptions,
   SortMoveItem,
@@ -21,6 +23,7 @@ import type {
   UnsubscribeRequest,
   UnsubscribeResult,
   UpdateAccountInput,
+  UpdateEmailFlagsInput,
 } from "../shared/types.js";
 import {
   classifyUnsubscribeHttpResponse,
@@ -32,6 +35,7 @@ import { SecretVault, type EncryptionProvider } from "./credentials/vault.js";
 import { checkEmailLeaksWithFetcher } from "../shared/leakCheck.js";
 import { AppDatabase } from "./db/database.js";
 import { ImapConnector } from "./mail/imapConnector.js";
+import { sendAccountEmail } from "./mail/smtpSender.js";
 import { McpHttpBridge, startMcpStdioServer } from "./mcp/mcpServer.js";
 import { generateSortSpecWithBuiltinAi } from "./triage/aiClient.js";
 import { PlanEngine } from "./triage/planEngine.js";
@@ -137,6 +141,23 @@ function createWindow(): void {
   });
 
   mainWindow.setMenuBarVisibility(false);
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const cleanMailto = sanitizeUnsubscribeMailto(url);
+    if (cleanMailto) {
+      shell.openExternal(cleanMailto).catch(() => {});
+      return { action: "deny" };
+    }
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        shell.openExternal(parsed.toString()).catch(() => {});
+      }
+    } catch {
+      // Ignore malformed links
+    }
+    return { action: "deny" };
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -346,6 +367,7 @@ async function boot(): Promise<void> {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
+        hasSmtpScope: tokens.hasSmtpScope ?? true,
       });
       return withCredentialStatus(account);
     },
@@ -385,6 +407,114 @@ async function boot(): Promise<void> {
   ipcMain.handle("emails:search", (_e, query: string, accountId?: string) =>
     db.searchEmailsFts(query, accountId, 100),
   );
+
+  ipcMain.handle("emails:list", (_e, opts: InboxMessageQueryOptions) =>
+    db.listInboxMessages(opts),
+  );
+
+  ipcMain.handle(
+    "emails:getBody",
+    async (
+      _e,
+      params: { accountId: string; folderPath: string; uid: number; markSeen?: boolean },
+    ) => {
+      const account = db.getAccount(params.accountId);
+      if (!account) throw new Error("Compte introuvable.");
+      return connector.fetchMessageDetail({
+        account,
+        folderPath: params.folderPath,
+        uid: params.uid,
+        markSeen: params.markSeen,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    "emails:setFlags",
+    async (_e, params: UpdateEmailFlagsInput) => {
+      const account = db.getAccount(params.accountId);
+      if (!account) throw new Error("Compte introuvable.");
+      await connector.setMessageFlags({
+        account,
+        folderPath: params.folderPath,
+        uid: params.uid,
+        seen: params.seen,
+        flagged: params.flagged,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    "emails:moveSingle",
+    async (
+      _e,
+      params: { accountId: string; sourceFolder: string; uid: number; destFolder: string },
+    ) => {
+      const account = db.getAccount(params.accountId);
+      if (!account) throw new Error("Compte introuvable.");
+      const res = await connector.moveUidsInWaves({
+        account,
+        sourceFolder: params.sourceFolder,
+        destFolder: params.destFolder,
+        uids: [params.uid],
+      });
+      if (res.movedCount > 0) {
+        db.removeMovedEmails(params.accountId, params.sourceFolder, [params.uid]);
+      }
+      return res;
+    },
+  );
+
+  ipcMain.handle(
+    "emails:deleteForever",
+    async (
+      _e,
+      params: { accountId: string; folderPath: string; uid: number },
+    ) => {
+      const account = db.getAccount(params.accountId);
+      if (!account) throw new Error("Compte introuvable.");
+      await connector.deleteMessagePermanently({
+        account,
+        folderPath: params.folderPath,
+        uid: params.uid,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    "emails:saveAttachment",
+    async (
+      _e,
+      params: { accountId: string; folderPath: string; uid: number; attachmentId: string },
+    ) => {
+      const account = db.getAccount(params.accountId);
+      if (!account) throw new Error("Compte introuvable.");
+      const att = await connector.getAttachmentContent({
+        account,
+        folderPath: params.folderPath,
+        uid: params.uid,
+        attachmentId: params.attachmentId,
+      });
+      const safeFilename = path.basename(att.filename || "piece-jointe").replace(/[<>:"/\\|?*]/g, "_");
+      const saveOpts = {
+        defaultPath: path.join(app.getPath("downloads"), safeFilename),
+      };
+      const picked = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+      if (picked.canceled || !picked.filePath) {
+        return { saved: false, filePath: null };
+      }
+      fs.writeFileSync(picked.filePath, att.content);
+      return { saved: true, filePath: picked.filePath };
+    },
+  );
+
+  ipcMain.handle("emails:send", async (_e, input: SendEmailInput) => {
+    const account = db.getAccount(input.accountId);
+    if (!account) throw new Error("Compte introuvable.");
+    return sendAccountEmail({ account, connector, input });
+  });
 
   ipcMain.handle(
     "emails:markUnsubscribed",

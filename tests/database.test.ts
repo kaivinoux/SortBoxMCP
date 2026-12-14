@@ -158,7 +158,7 @@ describe("AppDatabase (SQLite + FTS5)", () => {
     expect(dgfip?.unsubscribedAt).toBeNull();
   });
 
-  it("updates existing account auth mode and IMAP settings cleanly", () => {
+  it("updates existing account auth mode and IMAP/SMTP settings cleanly", () => {
     const updated = db.updateAccount({
       id: "acc1",
       label: "Orange Pro",
@@ -167,10 +167,86 @@ describe("AppDatabase (SQLite + FTS5)", () => {
       imapHost: "outlook.office365.com",
       imapPort: 993,
       imapSecure: true,
+      smtpHost: "smtp.office365.com",
+      smtpPort: 587,
+      smtpSecure: false,
     });
     expect(updated.label).toBe("Orange Pro");
     expect(updated.authMode).toBe("microsoft_oauth");
     expect(updated.imapHost).toBe("outlook.office365.com");
+    expect(updated.smtpHost).toBe("smtp.office365.com");
+    expect(updated.smtpPort).toBe(587);
+    expect(updated.smtpSecure).toBe(false);
     expect(db.getAccountByEmail("USER@ORANGE.FR")?.id).toBe("acc1");
+  });
+
+  it("lists inbox messages with filters, updates flags/unseen count, and caches bodies cleanly", () => {
+    db.replaceFolders("acc1", [
+      {
+        accountId: "acc1",
+        rawPath: "INBOX",
+        name: "INBOX",
+        delimiter: "/",
+        specialUse: "\\Inbox",
+        totalMessages: 3,
+        unseenMessages: 2,
+      },
+    ]);
+
+    const all = db.listInboxMessages({ accountId: "acc1", folderPath: "INBOX" });
+    expect(all.total).toBe(3);
+    expect(all.unreadTotal).toBe(2);
+    expect(all.items.map((m) => m.uid)).toEqual([12, 11, 10]);
+
+    const unreadOnly = db.listInboxMessages({
+      accountId: "acc1",
+      folderPath: "INBOX",
+      filter: "unread",
+    });
+    expect(unreadOnly.items.map((m) => m.uid)).toEqual([12, 10]);
+
+    db.updateEmailFlags("acc1", "INBOX", 12, { seen: true, flagged: true });
+    expect(db.getEmailHeader("acc1", "INBOX", 12)?.flagged).toBe(true);
+    expect(db.listFolders("acc1")[0]?.unseenMessages).toBe(1);
+
+    db.saveEmailBodyCache({
+      accountId: "acc1",
+      folderPath: "INBOX",
+      uid: 12,
+      messageId: "<m12@impots>",
+      fromRaw: "DGFIP <ne-pas-repondre@dgfip.finances.gouv.fr>",
+      fromName: "DGFIP",
+      fromAddr: "ne-pas-repondre@dgfip.finances.gouv.fr",
+      toRaw: "user@orange.fr",
+      ccRaw: "",
+      replyToRaw: "",
+      subject: "Votre avis d'imposition",
+      dateIso: "2026-11-03T10:00:00.000Z",
+      dateTs: 1793700000000,
+      sizeBytes: 95000,
+      seen: true,
+      flagged: true,
+      hasUnsubscribe: false,
+      unsubscribeUrl: null,
+      textBody: "Bonjour, voici votre avis.",
+      htmlBody: "<p>Bonjour</p>",
+      hasExternalImages: false,
+      attachments: [
+        {
+          id: "0",
+          filename: "avis.pdf",
+          contentType: "application/pdf",
+          sizeBytes: 12345,
+          inline: false,
+        },
+      ],
+    });
+
+    const cached = db.getCachedEmailBody("acc1", "INBOX", 12);
+    expect(cached?.textBody).toBe("Bonjour, voici votre avis.");
+    expect(cached?.attachments).toHaveLength(1);
+
+    db.removeMovedEmails("acc1", "INBOX", [12]);
+    expect(db.getCachedEmailBody("acc1", "INBOX", 12)).toBeNull();
   });
 });

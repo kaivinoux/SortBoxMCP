@@ -32,6 +32,9 @@ export function AddAccountModal({
   const [imapHost, setImapHost] = useState("");
   const [imapPort, setImapPort] = useState(993);
   const [imapSecure, setImapSecure] = useState(true);
+  const [smtpHost, setSmtpHost] = useState("");
+  const [smtpPort, setSmtpPort] = useState(465);
+  const [smtpSecure, setSmtpSecure] = useState(true);
   const [secret, setSecret] = useState("");
   const [msClientId, setMsClientId] = useState(() =>
     extractCustomMicrosoftClientId(defaultMicrosoftClientId),
@@ -64,6 +67,9 @@ export function AddAccountModal({
       setImapHost(editingAccount.imapHost);
       setImapPort(editingAccount.imapPort);
       setImapSecure(editingAccount.imapSecure);
+      setSmtpHost(editingAccount.smtpHost ?? "");
+      setSmtpPort(editingAccount.smtpPort ?? 465);
+      setSmtpSecure(editingAccount.smtpSecure ?? true);
       setSecret("");
       window.sortbox.accounts
         .detectProvider(editingAccount.email)
@@ -78,6 +84,9 @@ export function AddAccountModal({
       setImapHost("");
       setImapPort(993);
       setImapSecure(true);
+      setSmtpHost("");
+      setSmtpPort(465);
+      setSmtpSecure(true);
       setShowAdvanced(false);
     }
   }, [open, editingAccount]);
@@ -96,6 +105,9 @@ export function AddAccountModal({
       setImapHost(detected.imapHost);
       setImapPort(detected.imapPort);
       setImapSecure(detected.imapSecure);
+      setSmtpHost(detected.smtpHost || "");
+      setSmtpPort(detected.smtpPort || 465);
+      setSmtpSecure(detected.smtpSecure);
     });
     return () => {
       active = false;
@@ -147,6 +159,9 @@ export function AddAccountModal({
             imapHost,
             imapPort,
             imapSecure,
+            smtpHost: smtpHost.trim(),
+            smtpPort: smtpHost.trim() ? smtpPort : 0,
+            smtpSecure,
             secret: secret.trim() ? secret : undefined,
           })
         : await window.sortbox.accounts.add({
@@ -157,6 +172,9 @@ export function AddAccountModal({
             imapHost,
             imapPort,
             imapSecure,
+            ...(smtpHost.trim()
+              ? { smtpHost: smtpHost.trim(), smtpPort, smtpSecure }
+              : {}),
             secret,
           });
       onAccountAdded(account);
@@ -460,6 +478,43 @@ export function AddAccountModal({
                     />
                     {t.addModal.sslCheckboxLabel}
                   </label>
+
+                  <div className="pt-2 border-t border-slate-800 space-y-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2">
+                        <label className="block text-xs text-slate-400 mb-1">
+                          {t.addModal.smtpServerLabel}
+                        </label>
+                        <input
+                          type="text"
+                          value={smtpHost}
+                          onChange={(e) => setSmtpHost(e.target.value)}
+                          placeholder={t.addModal.smtpServerPlaceholder}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-slate-400 mb-1">
+                          {t.addModal.portLabel}
+                        </label>
+                        <input
+                          type="number"
+                          value={smtpPort}
+                          onChange={(e) => setSmtpPort(Number(e.target.value))}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs outline-none"
+                        />
+                      </div>
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={smtpSecure}
+                        onChange={(e) => setSmtpSecure(e.target.checked)}
+                        className="accent-sky-500"
+                      />
+                      {t.addModal.smtpSslCheckboxLabel}
+                    </label>
+                  </div>
                 </div>
               )}
             </div>

@@ -1,6 +1,6 @@
 {
   "name": "ai-for-everyone-sortbox-email",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "AI For EveryOne — SortBox E-Mail : application locale (Windows & Android) de tri email universel (sans IA requise, IA optionnelle et serveur MCP intégré sur PC).",
   "author": "kaivinoux",
   "license": "MIT",
@@ -27,6 +27,8 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "imapflow": "^2.12.2",
     "lucide-react": "^1.80.0",
+    "mailparser": "^3.15.5",
+    "nodemailer": "^10.6.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"
@@ -34,7 +36,9 @@
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",
     "@tailwindcss/vite": "^4.3.5",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^26.6.10",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",

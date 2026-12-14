@@ -16,10 +16,15 @@ import type {
   AppSettings,
   AuditStats,
   EmailLeakCheckResult,
+  EmailMessageDetail,
   ExecutionHistoryEntry,
   FolderInfo,
+  InboxMessageListResult,
+  InboxMessageQueryOptions,
   MailAccount,
   PlanApplyProgressEvent,
+  SendEmailInput,
+  SendEmailResult,
   SenderGroup,
   SenderQueryOptions,
   SortMoveItem,
@@ -30,6 +35,7 @@ import type {
   UnsubscribeRequest,
   UnsubscribeResult,
   UpdateAccountInput,
+  UpdateEmailFlagsInput,
 } from "../../shared/types.js";
 
 interface SortBoxNativePlugin {
@@ -67,6 +73,32 @@ interface SortBoxNativePlugin {
     groupBy?: string;
     limit?: number;
   }): Promise<{ items: Array<Omit<SenderGroup, "suggestedCategory" | "suggestedFolder">> }>;
+  emailsList(opts: InboxMessageQueryOptions): Promise<InboxMessageListResult>;
+  emailsGetBody(opts: {
+    accountId: string;
+    folderPath: string;
+    uid: number;
+    markSeen?: boolean;
+  }): Promise<EmailMessageDetail>;
+  emailsSetFlags(opts: UpdateEmailFlagsInput): Promise<void>;
+  emailsMoveSingle(opts: {
+    accountId: string;
+    sourceFolder: string;
+    uid: number;
+    destFolder: string;
+  }): Promise<{ movedCount: number; destUids: number[]; resolvedDest: string }>;
+  emailsDeleteForever(opts: {
+    accountId: string;
+    folderPath: string;
+    uid: number;
+  }): Promise<void>;
+  emailsSaveAttachment(opts: {
+    accountId: string;
+    folderPath: string;
+    uid: number;
+    attachmentId: string;
+  }): Promise<{ saved: boolean; filePath: string | null }>;
+  emailsSend(opts: SendEmailInput): Promise<SendEmailResult>;
   emailsUnsubscribe(opts: {
     req: UnsubscribeRequest;
     openBrowserIfNeeded?: boolean;
@@ -195,33 +227,20 @@ export function createAndroidSortBoxApi(): SortBoxApi {
         SortBoxNative.emailsStats({ accountId, folderPath }),
       senderGroups: (opts) => queryClassifiedGroups(opts),
       search: async (query, accountId) => {
-        const groups = await queryClassifiedGroups({
+        const res = await SortBoxNative.emailsList({
           accountId,
           search: query,
-          limit: 50,
+          limit: 100,
         });
-        return groups.map((g, idx) => ({
-          accountId: g.accountId,
-          folderPath: g.folderPath,
-          uid: idx + 1,
-          messageId: "",
-          fromRaw: g.fromAddr,
-          fromName: g.fromName,
-          fromAddr: g.fromAddr,
-          domain: g.domain,
-          toRaw: g.accountEmail,
-          subject: g.sampleSubjects[0] || "",
-          dateIso: g.latestDateIso,
-          dateTs: 0,
-          sizeBytes: g.totalSizeBytes,
-          seen: g.unreadCount === 0,
-          flagged: false,
-          hasUnsubscribe: g.hasUnsubscribe,
-          unsubscribeUrl: g.unsubscribeUrl,
-          unsubscribeMailto: g.unsubscribeMailto ?? null,
-          unsubscribeOneClick: g.unsubscribeOneClick ?? false,
-        }));
+        return res.items;
       },
+      list: (opts) => SortBoxNative.emailsList(opts),
+      getBody: (params) => SortBoxNative.emailsGetBody(params),
+      setFlags: (params) => SortBoxNative.emailsSetFlags(params),
+      moveSingle: (params) => SortBoxNative.emailsMoveSingle(params),
+      deleteForever: (params) => SortBoxNative.emailsDeleteForever(params),
+      saveAttachment: (params) => SortBoxNative.emailsSaveAttachment(params),
+      send: (input) => SortBoxNative.emailsSend(input),
       unsubscribe: (req, opts) =>
         SortBoxNative.emailsUnsubscribe({
           req,

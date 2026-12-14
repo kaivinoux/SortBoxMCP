@@ -33,6 +33,10 @@ describe("i18n multi-language support", () => {
       expect(bundle.header.addMailboxBtn.length).toBeGreaterThan(2);
       expect(bundle.onboarding.title).toContain("AI For EveryOne — SortBox E-Mail");
       expect(bundle.onboarding.title).not.toContain("IA For EveryOne");
+      expect(bundle.tabs.inbox.length).toBeGreaterThan(3);
+      expect(bundle.tabs.mobileInbox.length).toBeGreaterThan(2);
+      expect(bundle.inbox.composeBtn.length).toBeGreaterThan(2);
+      expect(bundle.compose.sendBtn.length).toBeGreaterThan(2);
       expect(bundle.triage.title.length).toBeGreaterThan(5);
       expect(bundle.tabs.leaks.length).toBeGreaterThan(3);
       expect(bundle.tabs.mobileLeaks.length).toBeGreaterThan(2);

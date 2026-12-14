@@ -3,8 +3,13 @@ import type {
   AddAccountInput,
   AppSettings,
   EmailLeakCheckResult,
+  EmailMessageDetail,
+  InboxMessageListResult,
+  InboxMessageQueryOptions,
   McpActivityEvent,
   PlanApplyProgressEvent,
+  SendEmailInput,
+  SendEmailResult,
   SenderGroup,
   SenderQueryOptions,
   SortMoveItem,
@@ -14,6 +19,7 @@ import type {
   UnsubscribeRequest,
   UnsubscribeResult,
   UpdateAccountInput,
+  UpdateEmailFlagsInput,
 } from "../shared/types.js";
 
 const api = {
@@ -52,6 +58,39 @@ const api = {
       ipcRenderer.invoke("emails:senderGroups", opts),
     search: (query: string, accountId?: string) =>
       ipcRenderer.invoke("emails:search", query, accountId),
+    list: (opts: InboxMessageQueryOptions): Promise<InboxMessageListResult> =>
+      ipcRenderer.invoke("emails:list", opts),
+    getBody: (params: {
+      accountId: string;
+      folderPath: string;
+      uid: number;
+      markSeen?: boolean;
+    }): Promise<EmailMessageDetail> =>
+      ipcRenderer.invoke("emails:getBody", params),
+    setFlags: (params: UpdateEmailFlagsInput): Promise<void> =>
+      ipcRenderer.invoke("emails:setFlags", params),
+    moveSingle: (params: {
+      accountId: string;
+      sourceFolder: string;
+      uid: number;
+      destFolder: string;
+    }): Promise<{ movedCount: number; destUids: number[]; resolvedDest: string }> =>
+      ipcRenderer.invoke("emails:moveSingle", params),
+    deleteForever: (params: {
+      accountId: string;
+      folderPath: string;
+      uid: number;
+    }): Promise<void> =>
+      ipcRenderer.invoke("emails:deleteForever", params),
+    saveAttachment: (params: {
+      accountId: string;
+      folderPath: string;
+      uid: number;
+      attachmentId: string;
+    }): Promise<{ saved: boolean; filePath: string | null }> =>
+      ipcRenderer.invoke("emails:saveAttachment", params),
+    send: (input: SendEmailInput): Promise<SendEmailResult> =>
+      ipcRenderer.invoke("emails:send", input),
     unsubscribe: (
       req: UnsubscribeRequest,
       opts?: { openBrowserIfNeeded?: boolean },

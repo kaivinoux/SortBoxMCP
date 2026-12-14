@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import React, { useCallback, useEffect, useState } from "react";
-import { Cpu, Languages, Layers, ListFilter, MailPlus, Settings2, ShieldAlert, Sparkles } from "lucide-react";
+import { Cpu, Languages, Layers, ListFilter, Mail, MailPlus, Settings2, ShieldAlert, Sparkles } from "lucide-react";
 import {
   SUPPORTED_LANGUAGES,
   type AppLanguage,
@@ -9,11 +9,13 @@ import type {
   AppSettings,
   AuditStats,
   EmailLeakCheckResult,
+  EmailMessageDetail,
   ExecutionHistoryEntry,
   FolderInfo,
   MailAccount,
   McpActivityEvent,
   PlanApplyProgressEvent,
+  SendEmailInput,
   SenderGroup,
   SenderQueryOptions,
   SortPlan,
@@ -22,6 +24,8 @@ import type {
 } from "../shared/types.js";
 import { AddAccountModal } from "./components/AddAccountModal.js";
 import { AiExportView } from "./components/AiExportView.js";
+import { ComposeEmailModal, type ComposeMode } from "./components/ComposeEmailModal.js";
+import { InboxView } from "./components/InboxView.js";
 import { LeakCheckView } from "./components/LeakCheckView.js";
 import { ManageAccountsModal } from "./components/ManageAccountsModal.js";
 import { McpSettingsView } from "./components/McpSettingsView.js";
@@ -29,7 +33,7 @@ import { PlanView } from "./components/PlanView.js";
 import { TriageView } from "./components/TriageView.js";
 import { useI18n } from "./i18n/I18nContext.js";
 
-type TabId = "triage" | "plan" | "ai" | "leaks" | "mcp";
+type TabId = "inbox" | "triage" | "plan" | "ai" | "leaks" | "mcp";
 
 const INITIAL_SETTINGS: AppSettings = {
   mcpEnabled: false,
@@ -45,7 +49,7 @@ const INITIAL_SETTINGS: AppSettings = {
 
 export default function App() {
   const { lang, locale, t, setLang } = useI18n();
-  const [tab, setTab] = useState<TabId>("triage");
+  const [tab, setTab] = useState<TabId>("inbox");
   const [accounts, setAccounts] = useState<MailAccount[]>([]);
   const [activeAccountId, setActiveAccountId] = useState<string>("all");
   const [folders, setFolders] = useState<FolderInfo[]>([]);
@@ -80,7 +84,14 @@ export default function App() {
   const [manageAccountsOpen, setManageAccountsOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<MailAccount | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
   const [leakResults, setLeakResults] = useState<Record<string, EmailLeakCheckResult>>({});
+  const [inboxRefreshNonce, setInboxRefreshNonce] = useState(0);
+  const [composeState, setComposeState] = useState<{
+    open: boolean;
+    mode: ComposeMode;
+    replyTarget: EmailMessageDetail | null;
+  }>({ open: false, mode: "new", replyTarget: null });
 
   const refreshData = useCallback(
     async (optsOverride?: SenderQueryOptions) => {
@@ -117,6 +128,7 @@ export default function App() {
       setSettings(cfg);
       setMcpStatus(mcpSt);
       setMcpActivity(mcpLog);
+      setInboxRefreshNonce((n) => n + 1);
     },
     [activeAccountId, queryOpts],
   );
@@ -143,7 +155,16 @@ export default function App() {
     const unsubPlanUpdated = window.sortbox.events.onPlanUpdated(() => {
       window.sortbox.plans.list().then(setPlans).catch(() => {});
     });
-    return () => {
+    async function handleSendEmail(input: SendEmailInput) {
+    const res = await window.sortbox.emails.send(input);
+    setBannerError(null);
+    setBannerSuccess(
+      res.appendedToSent ? t.inbox.sentSavedNotice : t.inbox.sentSuccess,
+    );
+    await refreshData();
+  }
+
+  return () => {
       unsubSync();
       unsubPlan();
       unsubMcp();
@@ -188,6 +209,15 @@ export default function App() {
       imapPort: acc.imapPort,
       imapSecure: acc.imapSecure,
     });
+  }
+
+  async function handleSendEmail(input: SendEmailInput) {
+    const res = await window.sortbox.emails.send(input);
+    setBannerError(null);
+    setBannerSuccess(
+      res.appendedToSent ? t.inbox.sentSavedNotice : t.inbox.sentSuccess,
+    );
+    await refreshData();
   }
 
   return (
@@ -286,6 +316,19 @@ export default function App() {
           </div>
         )}
 
+        {bannerSuccess && (
+          <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-700 text-emerald-200 text-xs flex justify-between items-center">
+            <span>{bannerSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setBannerSuccess(null)}
+              className="underline cursor-pointer"
+            >
+              {t.header.close}
+            </button>
+          </div>
+        )}
+
         {/* Onboarding Banner if 0 accounts */}
         {accounts.length === 0 && (
           <div className="bg-slate-900 border border-sky-800/70 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
@@ -312,6 +355,28 @@ export default function App() {
           {/* Sidebar (Desktop) */}
           <aside className="lg:col-span-3 space-y-4">
             <nav className="hidden lg:block bg-slate-900 border border-slate-800 rounded-2xl p-2 space-y-1 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setTab("inbox")}
+                className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between cursor-pointer ${
+                  tab === "inbox"
+                    ? "bg-sky-500 text-slate-950 font-semibold"
+                    : "text-slate-300 hover:bg-slate-800"
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Mail className="w-4 h-4" />
+                  {t.tabs.inbox}
+                </span>
+                {stats.unreadMessages > 0 ? (
+                  <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-slate-950 font-bold tabular-nums">
+                    {stats.unreadMessages}
+                  </span>
+                ) : (
+                  <span className="opacity-75">{t.tabs.inboxBadge}</span>
+                )}
+              </button>
+
               <button
                 type="button"
                 onClick={() => setTab("triage")}
@@ -453,6 +518,34 @@ export default function App() {
 
           {/* Main Tab Content */}
           <main className="lg:col-span-9">
+            {tab === "inbox" && (
+              <InboxView
+                accounts={accounts}
+                activeAccountId={activeAccountId}
+                folders={folders}
+                syncProgress={syncProgress}
+                refreshTrigger={inboxRefreshNonce}
+                onSyncAccount={async (accountId, folderPath, limit) => {
+                  try {
+                    await window.sortbox.accounts.sync(accountId, folderPath, limit);
+                    await refreshData();
+                  } catch (err) {
+                    setBannerError(err instanceof Error ? err.message : String(err));
+                  }
+                }}
+                onOpenCompose={(mode, replyTarget) =>
+                  setComposeState({
+                    open: true,
+                    mode,
+                    replyTarget: replyTarget ?? null,
+                  })
+                }
+                onDataMutated={async () => {
+                  await refreshData();
+                }}
+              />
+            )}
+
             {tab === "triage" && (
               <TriageView
                 accounts={accounts}
@@ -702,27 +795,49 @@ export default function App() {
         }}
       />
 
+      <ComposeEmailModal
+        open={composeState.open}
+        mode={composeState.mode}
+        accounts={accounts}
+        defaultAccountId={activeAccountId === "all" ? undefined : activeAccountId}
+        replyTarget={composeState.replyTarget}
+        onClose={() =>
+          setComposeState((prev) => ({ ...prev, open: false, replyTarget: null }))
+        }
+        onSend={handleSendEmail}
+      />
+
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-5 text-[11px] font-medium">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 backdrop-blur-md border-t border-slate-800 grid grid-cols-6 text-[10px] font-medium">
+        <button
+          type="button"
+          onClick={() => setTab("inbox")}
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 cursor-pointer ${
+            tab === "inbox" ? "text-sky-400 font-semibold" : "text-slate-400"
+          }`}
+        >
+          <Mail className="w-4 h-4" />
+          <span className="truncate max-w-full">{t.tabs.mobileInbox}</span>
+        </button>
         <button
           type="button"
           onClick={() => setTab("triage")}
-          className={`py-2.5 flex flex-col items-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 cursor-pointer ${
             tab === "triage" ? "text-sky-400 font-semibold" : "text-slate-400"
           }`}
         >
           <ListFilter className="w-4 h-4" />
-          <span>{t.tabs.mobileTriage}</span>
+          <span className="truncate max-w-full">{t.tabs.mobileTriage}</span>
         </button>
         <button
           type="button"
           onClick={() => setTab("plan")}
-          className={`py-2.5 flex flex-col items-center gap-1 relative cursor-pointer ${
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 relative cursor-pointer ${
             tab === "plan" ? "text-sky-400 font-semibold" : "text-slate-400"
           }`}
         >
           <Layers className="w-4 h-4" />
-          <span>
+          <span className="truncate max-w-full">
             {t.tabs.mobilePlan}
             {pendingMoveCount > 0 ? ` (${pendingMoveCount})` : ""}
           </span>
@@ -730,32 +845,34 @@ export default function App() {
         <button
           type="button"
           onClick={() => setTab("ai")}
-          className={`py-2.5 flex flex-col items-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 cursor-pointer ${
             tab === "ai" ? "text-sky-400 font-semibold" : "text-slate-400"
           }`}
         >
           <Sparkles className="w-4 h-4" />
-          <span>{t.tabs.mobileAi}</span>
+          <span className="truncate max-w-full">{t.tabs.mobileAi}</span>
         </button>
         <button
           type="button"
           onClick={() => setTab("leaks")}
-          className={`py-2.5 flex flex-col items-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 cursor-pointer ${
             tab === "leaks" ? "text-sky-400 font-semibold" : "text-slate-400"
           }`}
         >
           <ShieldAlert className="w-4 h-4" />
-          <span>{t.tabs.mobileLeaks}</span>
+          <span className="truncate max-w-full">{t.tabs.mobileLeaks}</span>
         </button>
         <button
           type="button"
           onClick={() => setTab("mcp")}
-          className={`py-2.5 flex flex-col items-center gap-1 cursor-pointer ${
+          className={`py-2.5 px-0.5 flex flex-col items-center gap-1 cursor-pointer ${
             tab === "mcp" ? "text-sky-400 font-semibold" : "text-slate-400"
           }`}
         >
           <Cpu className="w-4 h-4" />
-          <span>{isMobileNative ? t.tabs.mobileSettings : t.tabs.mobileMcp}</span>
+          <span className="truncate max-w-full">
+            {isMobileNative ? t.tabs.mobileSettings : t.tabs.mobileMcp}
+          </span>
         </button>
       </nav>
     </div>

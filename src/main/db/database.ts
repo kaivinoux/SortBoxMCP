@@ -6,9 +6,13 @@ import type {
   AddAccountInput,
   AppSettings,
   AuditStats,
+  EmailAttachmentMeta,
   EmailHeaderRecord,
+  EmailMessageDetail,
   ExecutionHistoryEntry,
   FolderInfo,
+  InboxMessageListResult,
+  InboxMessageQueryOptions,
   MailAccount,
   SenderGroup,
   SenderQueryOptions,
@@ -183,7 +187,33 @@ export class AppDatabase {
         unsubscribed_at TEXT NOT NULL,
         PRIMARY KEY (account_id, sender_key)
       );
+
+      CREATE TABLE IF NOT EXISTS email_bodies (
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        folder_path TEXT NOT NULL,
+        uid INTEGER NOT NULL,
+        cc_raw TEXT NOT NULL DEFAULT '',
+        reply_to_raw TEXT NOT NULL DEFAULT '',
+        text_body TEXT NOT NULL DEFAULT '',
+        html_body TEXT NOT NULL DEFAULT '',
+        has_external_images INTEGER NOT NULL DEFAULT 0,
+        attachments_json TEXT NOT NULL DEFAULT '[]',
+        cached_at TEXT NOT NULL,
+        PRIMARY KEY (account_id, folder_path, uid)
+      );
     `);
+
+    const accCols = this.db.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>;
+    const accColNames = new Set(accCols.map((c) => c.name));
+    if (!accColNames.has("smtp_host")) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN smtp_host TEXT NOT NULL DEFAULT '';");
+    }
+    if (!accColNames.has("smtp_port")) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN smtp_port INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!accColNames.has("smtp_secure")) {
+      this.db.exec("ALTER TABLE accounts ADD COLUMN smtp_secure INTEGER NOT NULL DEFAULT 1;");
+    }
 
     const cols = this.db.prepare("PRAGMA table_info(emails)").all() as Array<{ name: string }>;
     const colNames = new Set(cols.map((c) => c.name));
@@ -211,20 +241,27 @@ export class AppDatabase {
     const rows = this.db
       .prepare("SELECT * FROM accounts ORDER BY created_at ASC")
       .all() as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      label: String(r.label),
-      email: String(r.email),
-      provider: r.provider as MailAccount["provider"],
-      authMode: r.auth_mode as MailAccount["authMode"],
-      imapHost: String(r.imap_host),
-      imapPort: Number(r.imap_port),
-      imapSecure: Boolean(r.imap_secure),
-      createdAt: String(r.created_at),
-      lastSyncAt: r.last_sync_at ? String(r.last_sync_at) : null,
-      lastSyncStatus: r.last_sync_status as MailAccount["lastSyncStatus"],
-      lastSyncError: r.last_sync_error ? String(r.last_sync_error) : null,
-    }));
+    return rows.map((r) => {
+      const smtpHost = r.smtp_host ? String(r.smtp_host) : "";
+      const smtpPort = Number(r.smtp_port ?? 0);
+      return {
+        id: String(r.id),
+        label: String(r.label),
+        email: String(r.email),
+        provider: r.provider as MailAccount["provider"],
+        authMode: r.auth_mode as MailAccount["authMode"],
+        imapHost: String(r.imap_host),
+        imapPort: Number(r.imap_port),
+        imapSecure: Boolean(r.imap_secure),
+        ...(smtpHost ? { smtpHost } : {}),
+        ...(smtpPort > 0 ? { smtpPort } : {}),
+        ...(smtpHost || smtpPort > 0 ? { smtpSecure: Boolean(r.smtp_secure) } : {}),
+        createdAt: String(r.created_at),
+        lastSyncAt: r.last_sync_at ? String(r.last_sync_at) : null,
+        lastSyncStatus: r.last_sync_status as MailAccount["lastSyncStatus"],
+        lastSyncError: r.last_sync_error ? String(r.last_sync_error) : null,
+      };
+    });
   }
 
   getAccount(accountId: string): MailAccount | null {
@@ -240,11 +277,15 @@ export class AppDatabase {
     const now = new Date().toISOString();
     const cleanEmail = input.email.trim().toLowerCase();
     const label = (input.label || cleanEmail).trim();
+    const smtpHost = (input.smtpHost ?? "").trim();
+    const smtpPort = input.smtpPort && input.smtpPort > 0 ? input.smtpPort : 0;
+    const smtpSecure = input.smtpSecure ?? true;
     this.db
       .prepare(
         `INSERT INTO accounts (
-          id, label, email, provider, auth_mode, imap_host, imap_port, imap_secure, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, label, email, provider, auth_mode, imap_host, imap_port, imap_secure,
+          smtp_host, smtp_port, smtp_secure, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -255,6 +296,9 @@ export class AppDatabase {
         input.imapHost.trim(),
         input.imapPort,
         input.imapSecure ? 1 : 0,
+        smtpHost,
+        smtpPort,
+        smtpSecure ? 1 : 0,
         now,
       );
     const created = this.getAccount(id);
@@ -271,6 +315,13 @@ export class AppDatabase {
     const imapHost = (input.imapHost ?? existing.imapHost).trim();
     const imapPort = input.imapPort ?? existing.imapPort;
     const imapSecure = input.imapSecure ?? existing.imapSecure;
+    const smtpHost = (input.smtpHost !== undefined ? input.smtpHost : (existing.smtpHost ?? "")).trim();
+    const smtpPort =
+      input.smtpPort !== undefined ? input.smtpPort : (existing.smtpPort ?? 0);
+    const smtpSecure =
+      input.smtpSecure !== undefined
+        ? input.smtpSecure
+        : (existing.smtpSecure ?? true);
 
     this.db
       .prepare(
@@ -281,6 +332,9 @@ export class AppDatabase {
              imap_host = ?,
              imap_port = ?,
              imap_secure = ?,
+             smtp_host = ?,
+             smtp_port = ?,
+             smtp_secure = ?,
              last_sync_status = 'idle',
              last_sync_error = NULL
          WHERE id = ?`,
@@ -292,6 +346,9 @@ export class AppDatabase {
         imapHost,
         imapPort,
         imapSecure ? 1 : 0,
+        smtpHost,
+        smtpPort > 0 ? smtpPort : 0,
+        smtpSecure ? 1 : 0,
         input.id,
       );
     const updated = this.getAccount(input.id);
@@ -442,8 +499,12 @@ export class AppDatabase {
       const stmt = this.db.prepare(
         "DELETE FROM emails WHERE account_id = ? AND folder_path = ? AND uid = ?",
       );
+      const bodyStmt = this.db.prepare(
+        "DELETE FROM email_bodies WHERE account_id = ? AND folder_path = ? AND uid = ?",
+      );
       for (const uid of uids) {
         stmt.run(accountId, sourceFolder, uid);
+        bodyStmt.run(accountId, sourceFolder, uid);
       }
       this.db.exec("COMMIT");
     } catch (err) {
@@ -705,6 +766,31 @@ export class AppDatabase {
     return rows.map((r) => String(r.message_id || "")).filter(Boolean);
   }
 
+  private mapEmailRow(r: Record<string, unknown>): EmailHeaderRecord {
+    return {
+      id: Number(r.id),
+      accountId: String(r.account_id),
+      folderPath: String(r.folder_path),
+      uid: Number(r.uid),
+      messageId: String(r.message_id),
+      fromRaw: String(r.from_raw),
+      fromName: String(r.from_name),
+      fromAddr: String(r.from_addr),
+      domain: String(r.domain),
+      toRaw: String(r.to_raw),
+      subject: String(r.subject),
+      dateIso: String(r.date_iso),
+      dateTs: Number(r.date_ts),
+      sizeBytes: Number(r.size_bytes),
+      seen: Boolean(r.seen),
+      flagged: Boolean(r.flagged),
+      hasUnsubscribe: Boolean(r.has_unsubscribe),
+      unsubscribeUrl: r.unsubscribe_url ? String(r.unsubscribe_url) : null,
+      unsubscribeMailto: r.unsubscribe_mailto ? String(r.unsubscribe_mailto) : null,
+      unsubscribeOneClick: Boolean(r.unsubscribe_one_click),
+    };
+  }
+
   searchEmailsFts(query: string, accountId?: string, limit = 50): EmailHeaderRecord[] {
     const clean = query
       .trim()
@@ -727,28 +813,190 @@ export class AppDatabase {
       )
       .all(...params, limit) as Array<Record<string, unknown>>;
 
-    return rows.map((r) => ({
-      id: Number(r.id),
-      accountId: String(r.account_id),
-      folderPath: String(r.folder_path),
-      uid: Number(r.uid),
-      messageId: String(r.message_id),
-      fromRaw: String(r.from_raw),
-      fromName: String(r.from_name),
-      fromAddr: String(r.from_addr),
-      domain: String(r.domain),
-      toRaw: String(r.to_raw),
-      subject: String(r.subject),
-      dateIso: String(r.date_iso),
-      dateTs: Number(r.date_ts),
-      sizeBytes: Number(r.size_bytes),
-      seen: Boolean(r.seen),
-      flagged: Boolean(r.flagged),
-      hasUnsubscribe: Boolean(r.has_unsubscribe),
-      unsubscribeUrl: r.unsubscribe_url ? String(r.unsubscribe_url) : null,
-      unsubscribeMailto: r.unsubscribe_mailto ? String(r.unsubscribe_mailto) : null,
-      unsubscribeOneClick: Boolean(r.unsubscribe_one_click),
-    }));
+    return rows.map((r) => this.mapEmailRow(r));
+  }
+
+  listInboxMessages(opts: InboxMessageQueryOptions = {}): InboxMessageListResult {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (opts.accountId && opts.accountId !== "all") {
+      clauses.push("e.account_id = ?");
+      params.push(opts.accountId);
+    }
+    if (opts.folderPath) {
+      clauses.push("e.folder_path = ?");
+      params.push(opts.folderPath);
+    }
+    if (opts.filter === "unread") {
+      clauses.push("e.seen = 0");
+    } else if (opts.filter === "flagged") {
+      clauses.push("e.flagged = 1");
+    } else if (opts.filter === "newsletter") {
+      clauses.push("e.has_unsubscribe = 1");
+    }
+
+    if (opts.search && opts.search.trim()) {
+      const cleanFts = opts.search
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((w) => `"${w.replace(/"/g, "")}"*`)
+        .join(" ");
+      if (cleanFts) {
+        clauses.push(
+          "e.id IN (SELECT rowid FROM emails_fts WHERE emails_fts MATCH ?)",
+        );
+        params.push(cleanFts);
+      }
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+    const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+    const offset = Math.max(opts.offset ?? 0, 0);
+
+    const countRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN e.seen = 0 THEN 1 ELSE 0 END), 0) AS unread_total
+         FROM emails e ${where}`,
+      )
+      .get(...params) as Record<string, unknown>;
+
+    const rows = this.db
+      .prepare(
+        `SELECT e.* FROM emails e ${where} ORDER BY e.date_ts DESC, e.uid DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as Array<Record<string, unknown>>;
+
+    return {
+      items: rows.map((r) => this.mapEmailRow(r)),
+      total: Number(countRow.total ?? 0),
+      unreadTotal: Number(countRow.unread_total ?? 0),
+    };
+  }
+
+  getEmailHeader(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+  ): EmailHeaderRecord | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM emails WHERE account_id = ? AND folder_path = ? AND uid = ?",
+      )
+      .get(accountId, folderPath, uid) as Record<string, unknown> | undefined;
+    return row ? this.mapEmailRow(row) : null;
+  }
+
+  updateEmailFlags(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+    patch: { seen?: boolean; flagged?: boolean },
+  ): void {
+    const existing = this.getEmailHeader(accountId, folderPath, uid);
+    if (!existing) return;
+
+    const nextSeen = patch.seen !== undefined ? patch.seen : existing.seen;
+    const nextFlagged = patch.flagged !== undefined ? patch.flagged : existing.flagged;
+
+    this.db
+      .prepare(
+        "UPDATE emails SET seen = ?, flagged = ? WHERE account_id = ? AND folder_path = ? AND uid = ?",
+      )
+      .run(nextSeen ? 1 : 0, nextFlagged ? 1 : 0, accountId, folderPath, uid);
+
+    if (nextSeen !== existing.seen) {
+      const delta = nextSeen ? -1 : 1;
+      this.db
+        .prepare(
+          "UPDATE folders SET unseen_messages = MAX(0, unseen_messages + ?) WHERE account_id = ? AND raw_path = ?",
+        )
+        .run(delta, accountId, folderPath);
+    }
+  }
+
+  getCachedEmailBody(
+    accountId: string,
+    folderPath: string,
+    uid: number,
+  ): EmailMessageDetail | null {
+    const header = this.getEmailHeader(accountId, folderPath, uid);
+    if (!header) return null;
+
+    const bodyRow = this.db
+      .prepare(
+        "SELECT * FROM email_bodies WHERE account_id = ? AND folder_path = ? AND uid = ?",
+      )
+      .get(accountId, folderPath, uid) as Record<string, unknown> | undefined;
+    if (!bodyRow) return null;
+
+    let attachments: EmailAttachmentMeta[] = [];
+    try {
+      attachments = JSON.parse(
+        String(bodyRow.attachments_json || "[]"),
+      ) as EmailAttachmentMeta[];
+    } catch {
+      attachments = [];
+    }
+
+    return {
+      accountId: header.accountId,
+      folderPath: header.folderPath,
+      uid: header.uid,
+      messageId: header.messageId,
+      fromRaw: header.fromRaw,
+      fromName: header.fromName,
+      fromAddr: header.fromAddr,
+      toRaw: header.toRaw,
+      ccRaw: String(bodyRow.cc_raw || ""),
+      replyToRaw: String(bodyRow.reply_to_raw || ""),
+      subject: header.subject,
+      dateIso: header.dateIso,
+      dateTs: header.dateTs,
+      sizeBytes: header.sizeBytes,
+      seen: header.seen,
+      flagged: header.flagged,
+      hasUnsubscribe: header.hasUnsubscribe,
+      unsubscribeUrl: header.unsubscribeUrl,
+      unsubscribeMailto: header.unsubscribeMailto,
+      unsubscribeOneClick: header.unsubscribeOneClick,
+      textBody: String(bodyRow.text_body || ""),
+      htmlBody: String(bodyRow.html_body || ""),
+      hasExternalImages: Boolean(bodyRow.has_external_images),
+      attachments,
+    };
+  }
+
+  saveEmailBodyCache(detail: EmailMessageDetail): void {
+    this.db
+      .prepare(
+        `INSERT INTO email_bodies (
+          account_id, folder_path, uid, cc_raw, reply_to_raw, text_body, html_body,
+          has_external_images, attachments_json, cached_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(account_id, folder_path, uid) DO UPDATE SET
+          cc_raw = excluded.cc_raw,
+          reply_to_raw = excluded.reply_to_raw,
+          text_body = excluded.text_body,
+          html_body = excluded.html_body,
+          has_external_images = excluded.has_external_images,
+          attachments_json = excluded.attachments_json,
+          cached_at = excluded.cached_at`,
+      )
+      .run(
+        detail.accountId,
+        detail.folderPath,
+        detail.uid,
+        detail.ccRaw,
+        detail.replyToRaw,
+        detail.textBody.slice(0, 1_500_000),
+        detail.htmlBody.slice(0, 2_500_000),
+        detail.hasExternalImages ? 1 : 0,
+        JSON.stringify(detail.attachments),
+        new Date().toISOString(),
+      );
   }
 
   getCandidateEmailsForGroup(params: {

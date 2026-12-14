@@ -1,6 +1,7 @@
 package com.iaforeveryone.sortboxemail;
 
 import android.content.ContentValues;
+import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.sun.mail.imap.IMAPFolder;
@@ -16,15 +17,19 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.activation.DataHandler;
 import javax.mail.Address;
 import javax.mail.FetchProfile;
 import javax.mail.Flags;
@@ -35,10 +40,16 @@ import javax.mail.Multipart;
 import javax.mail.Part;
 import javax.mail.Session;
 import javax.mail.Store;
+import javax.mail.Transport;
 import javax.mail.UIDFolder;
 import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeBodyPart;
+import javax.mail.internet.MimeMessage;
+import javax.mail.internet.MimeMultipart;
+import javax.mail.internet.MimeUtility;
 import javax.mail.search.FromStringTerm;
 import javax.mail.search.HeaderTerm;
+import javax.mail.util.ByteArrayDataSource;
 
 public class AndroidImapEngine {
     public interface SyncProgressListener {
@@ -680,6 +691,9 @@ public class AndroidImapEngine {
                         int sizeBytes = 0;
                         try { sizeBytes = Math.max(0, m.getSize()); } catch (Exception ignored) {}
 
+                        String toRaw = formatAddressArray(m.getRecipients(Message.RecipientType.TO));
+                        if (toRaw.isEmpty()) toRaw = email;
+
                         ContentValues cv = new ContentValues();
                         cv.put("account_id", accountId);
                         cv.put("folder_path", targetFolder);
@@ -689,7 +703,7 @@ public class AndroidImapEngine {
                         cv.put("from_name", fromName);
                         cv.put("from_addr", fromAddr);
                         cv.put("domain", domain);
-                        cv.put("to_raw", email);
+                        cv.put("to_raw", toRaw);
                         cv.put("subject", subject);
                         cv.put("date_iso", dateIso);
                         cv.put("date_ts", dateTs);
@@ -1053,5 +1067,586 @@ public class AndroidImapEngine {
         ev.put("status", status);
         if (message != null) ev.put("message", message);
         listener.onProgress(ev);
+    }
+
+    private static String formatAddressArray(Address[] addrs) {
+        if (addrs == null || addrs.length == 0) return "";
+        List<String> parts = new ArrayList<>();
+        for (Address a : addrs) {
+            if (a instanceof InternetAddress) {
+                InternetAddress ia = (InternetAddress) a;
+                String addr = ia.getAddress() != null ? ia.getAddress().trim() : "";
+                String name = ia.getPersonal() != null ? ia.getPersonal().trim() : "";
+                if (!name.isEmpty() && !addr.isEmpty()) parts.add(name + " <" + addr + ">");
+                else if (!addr.isEmpty()) parts.add(addr);
+                else if (!name.isEmpty()) parts.add(name);
+            } else if (a != null) {
+                parts.add(a.toString());
+            }
+        }
+        return String.join(", ", parts);
+    }
+
+    public static class AttachmentBinary {
+        public String id;
+        public String filename;
+        public String contentType;
+        public int sizeBytes;
+        public String contentId;
+        public byte[] bytes;
+    }
+
+    private static class ParsedBodyResult {
+        final StringBuilder text = new StringBuilder();
+        final StringBuilder html = new StringBuilder();
+        final Map<String, String> inlineCids = new HashMap<>();
+        final List<AttachmentBinary> attachments = new ArrayList<>();
+    }
+
+    private static byte[] readAllBytesLimited(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = is.read(buf)) != -1) {
+            int toWrite = Math.min(n, maxBytes - total);
+            if (toWrite > 0) {
+                baos.write(buf, 0, toWrite);
+                total += toWrite;
+            }
+            if (total >= maxBytes) break;
+        }
+        return baos.toByteArray();
+    }
+
+    private static String normalizeContentType(String rawType) {
+        if (rawType == null || rawType.isEmpty()) return "application/octet-stream";
+        int semi = rawType.indexOf(';');
+        return (semi >= 0 ? rawType.substring(0, semi) : rawType).trim().toLowerCase(Locale.US);
+    }
+
+    private static void collectPart(Part p, ParsedBodyResult out) {
+        if (p == null) return;
+        try {
+            if (p.isMimeType("multipart/*")) {
+                Object content = p.getContent();
+                if (content instanceof Multipart) {
+                    Multipart mp = (Multipart) content;
+                    for (int i = 0; i < mp.getCount(); i++) {
+                        collectPart(mp.getBodyPart(i), out);
+                    }
+                    return;
+                }
+            }
+
+            String disp = null;
+            try { disp = p.getDisposition(); } catch (Exception ignored) {}
+            String rawFilename = null;
+            try { rawFilename = p.getFileName(); } catch (Exception ignored) {}
+            String filename = null;
+            if (rawFilename != null && !rawFilename.trim().isEmpty()) {
+                try { filename = MimeUtility.decodeText(rawFilename.trim()); }
+                catch (Exception e) { filename = rawFilename.trim(); }
+            }
+            String contentType = normalizeContentType(p.getContentType());
+            String cid = null;
+            try {
+                String[] cids = p.getHeader("Content-ID");
+                if (cids != null && cids.length > 0 && cids[0] != null) {
+                    cid = cids[0].replace("<", "").replace(">", "").trim();
+                }
+            } catch (Exception ignored) {}
+
+            boolean isExplicitAttachment = Part.ATTACHMENT.equalsIgnoreCase(disp);
+            boolean isTextOrHtml = "text/plain".equals(contentType) || "text/html".equals(contentType);
+
+            if (!isExplicitAttachment && filename == null && isTextOrHtml) {
+                Object content = p.getContent();
+                if (content instanceof String) {
+                    String s = (String) content;
+                    if ("text/html".equals(contentType)) {
+                        if (out.html.length() < 2_000_000) out.html.append(s);
+                    } else {
+                        if (out.text.length() < 1_200_000) {
+                            if (out.text.length() > 0) out.text.append("\n");
+                            out.text.append(s);
+                        }
+                    }
+                }
+                return;
+            }
+
+            // Binary / inline image / file attachment
+            byte[] data = readAllBytesLimited(p.getInputStream(), 20 * 1024 * 1024);
+            if (cid != null && !cid.isEmpty() && contentType.startsWith("image/") && data.length <= 2 * 1024 * 1024 && !isExplicitAttachment) {
+                String dataUri = "data:" + contentType + ";base64," + Base64.encodeToString(data, Base64.NO_WRAP);
+                out.inlineCids.put(cid.toLowerCase(Locale.US), dataUri);
+                return;
+            }
+
+            AttachmentBinary att = new AttachmentBinary();
+            att.id = String.valueOf(out.attachments.size());
+            att.filename = (filename != null && !filename.isEmpty())
+                ? filename
+                : ("piece-jointe-" + (out.attachments.size() + 1));
+            att.contentType = contentType;
+            att.sizeBytes = data.length;
+            att.contentId = cid;
+            att.bytes = data;
+            out.attachments.add(att);
+        } catch (Exception ignored) {}
+    }
+
+    private static final Pattern EXTERNAL_URL_HTML_RE = Pattern.compile(
+        "(?:\\b(?:src|poster|background)\\s*=\\s*[\"']?(?:https?:)?//|\\bsrcset\\s*=[^>]*(?:https?:)?//|url\\(\\s*['\"]?(?:https?:)?//)",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static String applyInlineCids(String html, Map<String, String> cids) {
+        if (html == null || html.isEmpty() || cids.isEmpty()) return html == null ? "" : html;
+        String result = html;
+        for (Map.Entry<String, String> entry : cids.entrySet()) {
+            String escaped = Pattern.quote("cid:" + entry.getKey());
+            result = result.replaceAll("(?i)" + escaped, Matcher.quoteReplacement(entry.getValue()));
+        }
+        return result;
+    }
+
+    public JSObject fetchMessageDetail(
+        AndroidMailDatabase db,
+        JSObject account,
+        String secret,
+        String folderPath,
+        long uid,
+        boolean markSeen
+    ) throws Exception {
+        String accountId = account.getString("id");
+        JSObject cached = db.getCachedEmailBody(accountId, folderPath, uid);
+        if (cached != null) {
+            if (markSeen && !cached.optBoolean("seen", false)) {
+                try {
+                    setMessageFlags(db, account, secret, folderPath, uid, Boolean.TRUE, null);
+                    cached.put("seen", true);
+                } catch (Exception ignored) {}
+            }
+            return cached;
+        }
+
+        String email = account.getString("email");
+        String host = account.getString("imapHost");
+        int port = account.getInt("imapPort");
+        boolean secure = account.getBoolean("imapSecure");
+        boolean isOAuth = !"imap_password".equals(account.getString("authMode"));
+
+        IMAPStore store = openStore(host, port, secure, email, secret, isOAuth);
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder(folderPath);
+            folder.open(markSeen ? Folder.READ_WRITE : Folder.READ_ONLY);
+            try {
+                Message msg = folder.getMessageByUID(uid);
+                if (msg == null) {
+                    throw new IllegalStateException("Message introuvable sur le serveur IMAP.");
+                }
+                ParsedBodyResult parsed = new ParsedBodyResult();
+                collectPart(msg, parsed);
+
+                String htmlBody = applyInlineCids(parsed.html.toString(), parsed.inlineCids);
+                boolean hasExternalImages = EXTERNAL_URL_HTML_RE.matcher(htmlBody).find();
+                boolean seen = msg.isSet(Flags.Flag.SEEN);
+                boolean flagged = msg.isSet(Flags.Flag.FLAGGED);
+                if (markSeen && !seen) {
+                    folder.setFlags(new Message[] { msg }, new Flags(Flags.Flag.SEEN), true);
+                    seen = true;
+                }
+
+                JSObject header = db.getEmailHeader(accountId, folderPath, uid);
+                String fromRaw = header != null ? header.optString("fromRaw", "") : formatAddressArray(msg.getFrom());
+                String fromName = header != null ? header.optString("fromName", "") : "";
+                String fromAddr = header != null ? header.optString("fromAddr", "") : "";
+                if (fromAddr.isEmpty()) {
+                    try {
+                        Address[] froms = msg.getFrom();
+                        if (froms != null && froms.length > 0 && froms[0] instanceof InternetAddress) {
+                            InternetAddress ia = (InternetAddress) froms[0];
+                            fromAddr = ia.getAddress() != null ? ia.getAddress().trim().toLowerCase(Locale.US) : "";
+                            fromName = ia.getPersonal() != null ? ia.getPersonal().trim() : "";
+                        }
+                    } catch (Exception ignored) {}
+                }
+                String toRaw = header != null && !header.optString("toRaw", "").isEmpty()
+                    ? header.optString("toRaw", "")
+                    : formatAddressArray(msg.getRecipients(Message.RecipientType.TO));
+                String ccRaw = formatAddressArray(msg.getRecipients(Message.RecipientType.CC));
+                String replyToRaw = formatAddressArray(msg.getReplyTo());
+                String subject = header != null ? header.optString("subject", "") : (msg.getSubject() != null ? msg.getSubject().trim() : "(Sans objet)");
+
+                SimpleDateFormat isoFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+                isoFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+                Date dt = msg.getSentDate() != null ? msg.getSentDate() : msg.getReceivedDate();
+                String dateIso = header != null && !header.optString("dateIso", "").isEmpty()
+                    ? header.optString("dateIso", "")
+                    : (dt != null ? isoFmt.format(dt) : "");
+                long dateTs = header != null && header.optLong("dateTs", 0L) > 0L
+                    ? header.optLong("dateTs", 0L)
+                    : (dt != null ? dt.getTime() : 0L);
+
+                String messageId = header != null ? header.optString("messageId", "") : "";
+                if (messageId.isEmpty()) {
+                    String[] mids = msg.getHeader("Message-ID");
+                    if (mids != null && mids.length > 0 && mids[0] != null) messageId = mids[0].trim();
+                }
+
+                db.updateEmailFlags(accountId, folderPath, uid, seen, flagged);
+
+                JSArray attArr = new JSArray();
+                for (AttachmentBinary ab : parsed.attachments) {
+                    JSObject ao = new JSObject();
+                    ao.put("id", ab.id);
+                    ao.put("filename", ab.filename);
+                    ao.put("contentType", ab.contentType);
+                    ao.put("sizeBytes", ab.sizeBytes);
+                    ao.put("inline", false);
+                    if (ab.contentId != null && !ab.contentId.isEmpty()) ao.put("contentId", ab.contentId);
+                    attArr.put(ao);
+                }
+
+                JSObject detail = new JSObject();
+                detail.put("accountId", accountId);
+                detail.put("folderPath", folderPath);
+                detail.put("uid", uid);
+                detail.put("messageId", messageId);
+                detail.put("fromRaw", fromRaw);
+                detail.put("fromName", fromName);
+                detail.put("fromAddr", fromAddr);
+                detail.put("toRaw", toRaw);
+                detail.put("ccRaw", ccRaw);
+                detail.put("replyToRaw", replyToRaw);
+                detail.put("subject", subject);
+                detail.put("dateIso", dateIso);
+                detail.put("dateTs", dateTs);
+                detail.put("sizeBytes", header != null ? header.optLong("sizeBytes", 0L) : Math.max(0, msg.getSize()));
+                detail.put("seen", seen);
+                detail.put("flagged", flagged);
+                detail.put("hasUnsubscribe", header != null && header.optBoolean("hasUnsubscribe", false));
+                detail.put("unsubscribeUrl", (header != null && header.has("unsubscribeUrl")) ? header.get("unsubscribeUrl") : org.json.JSONObject.NULL);
+                detail.put("unsubscribeMailto", (header != null && header.has("unsubscribeMailto")) ? header.get("unsubscribeMailto") : org.json.JSONObject.NULL);
+                detail.put("unsubscribeOneClick", header != null && header.optBoolean("unsubscribeOneClick", false));
+                detail.put("textBody", parsed.text.toString());
+                detail.put("htmlBody", htmlBody);
+                detail.put("hasExternalImages", hasExternalImages);
+                detail.put("attachments", attArr);
+
+                if (header != null) {
+                    db.saveEmailBodyCache(detail);
+                }
+                return detail;
+            } finally {
+                try { folder.close(false); } catch (Exception ignored) {}
+            }
+        } finally {
+            try { store.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    public void setMessageFlags(
+        AndroidMailDatabase db,
+        JSObject account,
+        String secret,
+        String folderPath,
+        long uid,
+        Boolean seen,
+        Boolean flagged
+    ) throws Exception {
+        String email = account.getString("email");
+        String host = account.getString("imapHost");
+        int port = account.getInt("imapPort");
+        boolean secure = account.getBoolean("imapSecure");
+        boolean isOAuth = !"imap_password".equals(account.getString("authMode"));
+
+        IMAPStore store = openStore(host, port, secure, email, secret, isOAuth);
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder(folderPath);
+            folder.open(Folder.READ_WRITE);
+            try {
+                Message msg = folder.getMessageByUID(uid);
+                if (msg == null) throw new IllegalStateException("Message introuvable.");
+                Message[] target = new Message[] { msg };
+                if (seen != null) {
+                    folder.setFlags(target, new Flags(Flags.Flag.SEEN), seen);
+                }
+                if (flagged != null) {
+                    folder.setFlags(target, new Flags(Flags.Flag.FLAGGED), flagged);
+                }
+                db.updateEmailFlags(account.getString("id"), folderPath, uid, seen, flagged);
+            } finally {
+                try { folder.close(false); } catch (Exception ignored) {}
+            }
+        } finally {
+            try { store.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    public void deleteMessagePermanently(
+        AndroidMailDatabase db,
+        JSObject account,
+        String secret,
+        String folderPath,
+        long uid
+    ) throws Exception {
+        String email = account.getString("email");
+        String host = account.getString("imapHost");
+        int port = account.getInt("imapPort");
+        boolean secure = account.getBoolean("imapSecure");
+        boolean isOAuth = !"imap_password".equals(account.getString("authMode"));
+
+        IMAPStore store = openStore(host, port, secure, email, secret, isOAuth);
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder(folderPath);
+            folder.open(Folder.READ_WRITE);
+            try {
+                Message msg = folder.getMessageByUID(uid);
+                if (msg != null) {
+                    folder.setFlags(new Message[] { msg }, new Flags(Flags.Flag.DELETED), true);
+                }
+            } finally {
+                try { folder.close(true); } catch (Exception ignored) {}
+            }
+            db.removeMovedEmails(account.getString("id"), folderPath, Collections.singletonList(uid));
+        } finally {
+            try { store.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    public AttachmentBinary getAttachmentBinary(
+        JSObject account,
+        String secret,
+        String folderPath,
+        long uid,
+        String attachmentId
+    ) throws Exception {
+        String email = account.getString("email");
+        String host = account.getString("imapHost");
+        int port = account.getInt("imapPort");
+        boolean secure = account.getBoolean("imapSecure");
+        boolean isOAuth = !"imap_password".equals(account.getString("authMode"));
+
+        IMAPStore store = openStore(host, port, secure, email, secret, isOAuth);
+        try {
+            IMAPFolder folder = (IMAPFolder) store.getFolder(folderPath);
+            folder.open(Folder.READ_ONLY);
+            try {
+                Message msg = folder.getMessageByUID(uid);
+                if (msg == null) throw new IllegalStateException("Message introuvable.");
+                ParsedBodyResult parsed = new ParsedBodyResult();
+                collectPart(msg, parsed);
+                for (AttachmentBinary ab : parsed.attachments) {
+                    if (attachmentId.equals(ab.id)) return ab;
+                }
+                int idx = Integer.parseInt(attachmentId);
+                if (idx >= 0 && idx < parsed.attachments.size()) {
+                    return parsed.attachments.get(idx);
+                }
+                throw new IllegalStateException("Pièce jointe introuvable.");
+            } finally {
+                try { folder.close(false); } catch (Exception ignored) {}
+            }
+        } finally {
+            try { store.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static class SmtpConfig {
+        String host;
+        int port;
+        boolean secure;
+    }
+
+    private static SmtpConfig resolveSmtpConfig(JSObject account) {
+        SmtpConfig cfg = new SmtpConfig();
+        String explicitHost = account.optString("smtpHost", "").trim();
+        int explicitPort = account.optInt("smtpPort", 0);
+        boolean explicitSecure = account.optBoolean("smtpSecure", true);
+        if (!explicitHost.isEmpty()) {
+            cfg.host = explicitHost;
+            cfg.port = explicitPort > 0 ? explicitPort : (explicitSecure ? 465 : 587);
+            cfg.secure = account.has("smtpSecure") ? explicitSecure : (cfg.port == 465);
+            return cfg;
+        }
+        String provider = account.optString("provider", "custom");
+        switch (provider) {
+            case "orange": cfg.host = "smtp.orange.fr"; cfg.port = 465; cfg.secure = true; break;
+            case "gmail": cfg.host = "smtp.gmail.com"; cfg.port = 465; cfg.secure = true; break;
+            case "microsoft": cfg.host = "smtp.office365.com"; cfg.port = 587; cfg.secure = false; break;
+            case "free": cfg.host = "smtp.free.fr"; cfg.port = 465; cfg.secure = true; break;
+            case "sfr": cfg.host = "smtp.sfr.fr"; cfg.port = 465; cfg.secure = true; break;
+            case "laposte": cfg.host = "smtp.laposte.net"; cfg.port = 465; cfg.secure = true; break;
+            case "ovh": cfg.host = "ssl0.ovh.net"; cfg.port = 465; cfg.secure = true; break;
+            case "icloud": cfg.host = "smtp.mail.me.com"; cfg.port = 587; cfg.secure = false; break;
+            case "yahoo": cfg.host = "smtp.mail.yahoo.com"; cfg.port = 465; cfg.secure = true; break;
+            default: {
+                String imapHost = account.optString("imapHost", "").trim();
+                if (imapHost.toLowerCase(Locale.US).startsWith("imap.")) {
+                    cfg.host = "smtp." + imapHost.substring(5);
+                } else if (imapHost.toLowerCase(Locale.US).startsWith("pop.")) {
+                    cfg.host = "smtp." + imapHost.substring(4);
+                } else if (!imapHost.isEmpty()) {
+                    cfg.host = imapHost;
+                } else {
+                    String em = account.optString("email", "");
+                    int at = em.lastIndexOf('@');
+                    cfg.host = at >= 0 ? ("smtp." + em.substring(at + 1).toLowerCase(Locale.US)) : "";
+                }
+                cfg.port = explicitPort > 0 ? explicitPort : 465;
+                cfg.secure = true;
+            }
+        }
+        return cfg;
+    }
+
+    public JSObject sendEmail(JSObject account, String secret, JSObject input) throws Exception {
+        String email = account.getString("email");
+        String label = account.optString("label", email);
+        String provider = account.optString("provider", "custom");
+        boolean isOAuth = !"imap_password".equals(account.optString("authMode"));
+        SmtpConfig smtp = resolveSmtpConfig(account);
+        if (smtp.host == null || smtp.host.isEmpty()) {
+            throw new IllegalStateException("Serveur SMTP manquant pour ce compte.");
+        }
+
+        String toRaw = input.optString("to", "").trim();
+        String ccRaw = input.optString("cc", "").trim();
+        String bccRaw = input.optString("bcc", "").trim();
+        if (toRaw.isEmpty()) {
+            throw new IllegalArgumentException("Indique au moins un destinataire dans le champ À.");
+        }
+
+        String subject = input.optString("subject", "").trim();
+        if (subject.isEmpty()) subject = "(Sans objet)";
+        String textBody = input.optString("textBody", "");
+        String inReplyTo = input.optString("inReplyTo", "").trim();
+        String references = input.optString("references", "").trim();
+
+        String proto = smtp.secure ? "smtps" : "smtp";
+        Properties props = new Properties();
+        props.put("mail." + proto + ".host", smtp.host);
+        props.put("mail." + proto + ".port", String.valueOf(smtp.port));
+        props.put("mail." + proto + ".auth", "true");
+        props.put("mail." + proto + ".connectiontimeout", "20000");
+        props.put("mail." + proto + ".timeout", "30000");
+        if (smtp.secure) {
+            props.put("mail.smtps.ssl.enable", "true");
+            props.put("mail.smtps.ssl.checkserveridentity", "true");
+        } else {
+            props.put("mail.smtp.starttls.enable", "true");
+            props.put("mail.smtp.starttls.required", "true");
+            props.put("mail.smtp.ssl.checkserveridentity", "true");
+        }
+        if (isOAuth) {
+            props.put("mail." + proto + ".auth.mechanisms", "XOAUTH2");
+        }
+
+        Session session = Session.getInstance(props);
+        String domain = email.contains("@") ? email.substring(email.indexOf('@') + 1) : "sortbox.local";
+        String msgId = "<" + UUID.randomUUID().toString() + "@" + domain + ">";
+
+        MimeMessage message = new MimeMessage(session) {
+            @Override
+            protected void updateMessageID() throws MessagingException {
+                setHeader("Message-ID", msgId);
+            }
+        };
+        if (!label.isEmpty() && !label.equalsIgnoreCase(email)) {
+            message.setFrom(new InternetAddress(email, label, "UTF-8"));
+        } else {
+            message.setFrom(new InternetAddress(email));
+        }
+        message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(toRaw, false));
+        if (!ccRaw.isEmpty()) {
+            message.setRecipients(Message.RecipientType.CC, InternetAddress.parse(ccRaw, false));
+        }
+        if (!bccRaw.isEmpty()) {
+            message.setRecipients(Message.RecipientType.BCC, InternetAddress.parse(bccRaw, false));
+        }
+        message.setSubject(subject, "UTF-8");
+        message.setSentDate(new Date());
+        if (!inReplyTo.isEmpty()) message.setHeader("In-Reply-To", inReplyTo);
+        if (!references.isEmpty()) message.setHeader("References", references);
+
+        org.json.JSONArray atts = input.optJSONArray("attachments");
+        if (atts != null && atts.length() > 0) {
+            MimeMultipart mp = new MimeMultipart("mixed");
+            MimeBodyPart textPart = new MimeBodyPart();
+            textPart.setText(textBody, "UTF-8");
+            mp.addBodyPart(textPart);
+            int totalBytes = 0;
+            for (int i = 0; i < atts.length(); i++) {
+                org.json.JSONObject a = atts.getJSONObject(i);
+                String b64 = a.optString("contentBase64", "").replaceFirst("^data:[^;]+;base64,", "").trim();
+                byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                totalBytes += bytes.length;
+                if (totalBytes > 18 * 1024 * 1024) {
+                    throw new IllegalArgumentException("Taille totale des pièces jointes limitée à 18 Mo.");
+                }
+                MimeBodyPart attPart = new MimeBodyPart();
+                String ct = a.optString("contentType", "application/octet-stream");
+                if (ct.isEmpty()) ct = "application/octet-stream";
+                attPart.setDataHandler(new DataHandler(new ByteArrayDataSource(bytes, ct)));
+                attPart.setFileName(MimeUtility.encodeText(a.optString("filename", "piece-jointe"), "UTF-8", null));
+                mp.addBodyPart(attPart);
+            }
+            message.setContent(mp);
+        } else {
+            message.setText(textBody, "UTF-8");
+        }
+        message.saveChanges();
+
+        try (Transport transport = session.getTransport(proto)) {
+            transport.connect(smtp.host, smtp.port, email, secret);
+            transport.sendMessage(message, message.getAllRecipients());
+        } catch (Exception err) {
+            String msg = err.getMessage() != null ? err.getMessage() : err.toString();
+            if (isOAuth && msg.toLowerCase(Locale.US).matches(".*(535|5\\.7\\.|auth|xoauth2|scope).*")) {
+                throw new IllegalStateException(
+                    "L'envoi SMTP Microsoft nécessite de ré-autoriser l'accès « Envoi SMTP » : ouvre « Gérer mes comptes » → Modifier ce compte Outlook → Reconnecter avec Microsoft."
+                );
+            }
+            throw new IllegalStateException("Échec d'envoi SMTP (" + smtp.host + ":" + smtp.port + ") : " + msg, err);
+        }
+
+        boolean appendedToSent = false;
+        if (!"gmail".equals(provider) && !"microsoft".equals(provider)) {
+            try {
+                IMAPStore store = openStore(
+                    account.getString("imapHost"),
+                    account.getInt("imapPort"),
+                    account.getBoolean("imapSecure"),
+                    email, secret, isOAuth
+                );
+                try {
+                    Folder[] listed = store.getDefaultFolder().list("*");
+                    List<IMAPFolder> imapFolders = new ArrayList<>();
+                    for (Folder f : listed) {
+                        if (f instanceof IMAPFolder && !isNoselect((IMAPFolder) f)) imapFolders.add((IMAPFolder) f);
+                    }
+                    IMAPFolder sent = findSpecialOrByNames(imapFolders, "\\Sent", Arrays.asList(
+                        "sent", "sent items", "sent messages", "envoyés", "éléments envoyés",
+                        "inbox.sent", "inbox/sent", "[gmail]/messages envoyés", "[gmail]/sent mail"
+                    ));
+                    if (sent != null) {
+                        message.setFlag(Flags.Flag.SEEN, true);
+                        sent.appendMessages(new Message[] { message });
+                        appendedToSent = true;
+                    }
+                } finally {
+                    try { store.close(); } catch (Exception ignored) {}
+                }
+            } catch (Exception ignored) {}
+        }
+
+        JSObject out = new JSObject();
+        out.put("ok", true);
+        out.put("messageId", msgId);
+        out.put("appendedToSent", appendedToSent);
+        return out;
     }
 }

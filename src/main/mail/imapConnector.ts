@@ -1,4 +1,6 @@
-import { ImapFlow, type ListResponse } from "imapflow";
+import { ImapFlow, type FetchMessageObject, type ListResponse } from "imapflow";
+import { simpleParser, type ParsedMail } from "mailparser";
+import { detectExternalImagesInHtml } from "../../shared/emailHtmlSanitizer.js";
 import {
   isArchiveDestination,
   isJunkDestination,
@@ -10,7 +12,9 @@ import {
   type ParsedUnsubscribeInfo,
 } from "../../shared/unsubscribeUtils.js";
 import type {
+  EmailAttachmentMeta,
   EmailHeaderRecord,
+  EmailMessageDetail,
   FolderInfo,
   MailAccount,
   SyncProgressEvent,
@@ -213,12 +217,14 @@ export class ImapConnector {
         const refreshed = await refreshMicrosoftToken(
           clientId,
           secret.refreshToken,
+          Boolean(secret.hasSmtpScope),
         );
         const updated: SecretPayload = {
           ...secret,
           accessToken: refreshed.accessToken,
           refreshToken: refreshed.refreshToken,
           expiresAt: refreshed.expiresAt,
+          hasSmtpScope: secret.hasSmtpScope,
         };
         this.vault.setSecret(account.id, updated);
         return updated;
@@ -226,6 +232,10 @@ export class ImapConnector {
     }
 
     return secret;
+  }
+
+  async resolveAccountAuth(account: MailAccount): Promise<SecretPayload> {
+    return this.resolveAuthSecret(account);
   }
 
   private buildClient(
@@ -726,6 +736,390 @@ export class ImapConnector {
       } finally {
         lock.release();
       }
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  private extractNonInlineAttachments(parsed: ParsedMail): Array<{
+    meta: EmailAttachmentMeta;
+    content: Buffer;
+  }> {
+    const html = typeof parsed.html === "string" ? parsed.html : "";
+    const list: Array<{ meta: EmailAttachmentMeta; content: Buffer }> = [];
+    for (const att of parsed.attachments ?? []) {
+      const cleanCid = (att.cid || att.contentId || "").replace(/[<>]/g, "").trim();
+      const isInlineImage =
+        Boolean(cleanCid) &&
+        att.contentType.toLowerCase().startsWith("image/") &&
+        (att.contentDisposition === "inline" ||
+          att.related === true ||
+          html.toLowerCase().includes(`cid:${cleanCid.toLowerCase()}`));
+      if (isInlineImage) continue;
+
+      const idx = list.length;
+      list.push({
+        meta: {
+          id: String(idx),
+          filename: att.filename || `piece-jointe-${idx + 1}`,
+          contentType: att.contentType || "application/octet-stream",
+          sizeBytes: att.size || att.content?.length || 0,
+          inline: false,
+          ...(cleanCid ? { contentId: cleanCid } : {}),
+        },
+        content: att.content,
+      });
+    }
+    return list;
+  }
+
+  private embedInlineCids(rawHtml: string, parsed: ParsedMail): string {
+    if (!rawHtml) return "";
+    let out = rawHtml;
+    for (const att of parsed.attachments ?? []) {
+      const cleanCid = (att.cid || att.contentId || "").replace(/[<>]/g, "").trim();
+      const ctype = (att.contentType || "").toLowerCase();
+      if (!cleanCid || !ctype.startsWith("image/")) continue;
+      if (!att.content || att.content.length > 2 * 1024 * 1024) continue;
+      const dataUri = `data:${ctype};base64,${att.content.toString("base64")}`;
+      const escapedCid = cleanCid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      out = out.replace(
+        new RegExp(`(["'])cid:${escapedCid}\\1`, "gi"),
+        `"${dataUri}"`,
+      );
+    }
+    return out;
+  }
+
+  async fetchMessageDetail(params: {
+    account: MailAccount;
+    folderPath: string;
+    uid: number;
+    markSeen?: boolean;
+  }): Promise<EmailMessageDetail> {
+    const cached = this.db.getCachedEmailBody(
+      params.account.id,
+      params.folderPath,
+      params.uid,
+    );
+    if (cached) {
+      if (params.markSeen && !cached.seen) {
+        try {
+          await this.setMessageFlags({
+            account: params.account,
+            folderPath: params.folderPath,
+            uid: params.uid,
+            seen: true,
+          });
+          cached.seen = true;
+        } catch {
+          // Non-fatal if offline when opening cached message
+        }
+      }
+      return cached;
+    }
+
+    const secret = await this.resolveAuthSecret(params.account);
+    const client = this.buildClient(params.account, secret);
+
+    try {
+      await client.connect();
+      const wantMarkSeen = Boolean(params.markSeen);
+      const lock = await client.getMailboxLock(params.folderPath, {
+        readOnly: !wantMarkSeen,
+      });
+
+      try {
+        let fetchedMsg: FetchMessageObject | null = null;
+
+        for await (const msg of client.fetch(
+          [params.uid],
+          {
+            uid: true,
+            source: true,
+            flags: true,
+            size: true,
+            envelope: true,
+            internalDate: true,
+          },
+          { uid: true },
+        )) {
+          fetchedMsg = msg;
+        }
+
+        if (!fetchedMsg || !fetchedMsg.source) {
+          throw new Error("Message introuvable sur le serveur IMAP.");
+        }
+
+        const parsed = await simpleParser(fetchedMsg.source);
+        const header = this.db.getEmailHeader(
+          params.account.id,
+          params.folderPath,
+          params.uid,
+        );
+
+        const formatAddrList = (
+          obj: ParsedMail["to"] | ParsedMail["cc"] | ParsedMail["replyTo"],
+        ): string => {
+          if (!obj) return "";
+          if (Array.isArray(obj)) {
+            return obj.map((item) => item.text).filter(Boolean).join(", ");
+          }
+          return obj.text || "";
+        };
+
+        const rawHtml = typeof parsed.html === "string" ? parsed.html : "";
+        const htmlWithCids = this.embedInlineCids(rawHtml, parsed);
+        const textBody = parsed.text || "";
+        const nonInline = this.extractNonInlineAttachments(parsed);
+
+        const firstFrom = parsed.from?.value?.[0];
+        const fromName = (firstFrom?.name || header?.fromName || "").trim();
+        const fromAddr = (
+          firstFrom?.address ||
+          header?.fromAddr ||
+          ""
+        ).toLowerCase();
+        const fromRaw =
+          header?.fromRaw ||
+          parsed.from?.text ||
+          (fromName && fromAddr ? `${fromName} <${fromAddr}>` : fromAddr);
+
+        const dt = parsed.date || fetchedMsg.envelope?.date || fetchedMsg.internalDate;
+        const validDt = dt && !Number.isNaN(new Date(dt).getTime());
+        const dateIso = header?.dateIso || (validDt ? new Date(dt).toISOString() : "");
+        const dateTs = header?.dateTs || (validDt ? new Date(dt).getTime() : 0);
+
+        let seen = Boolean(fetchedMsg.flags?.has("\\Seen"));
+        const flagged = Boolean(fetchedMsg.flags?.has("\\Flagged"));
+
+        if (wantMarkSeen && !seen) {
+          await client.messageFlagsAdd([params.uid], ["\\Seen"], { uid: true });
+          seen = true;
+        }
+
+        if (!header) {
+          const atIdx = fromAddr.indexOf("@");
+          const domain = atIdx !== -1 ? fromAddr.slice(atIdx + 1) : "";
+          const rawStr = fetchedMsg.source
+            .subarray(0, 128 * 1024)
+            .toString("utf8");
+          const unsub = extractUnsubscribeFromRawMessage(rawStr);
+          this.db.upsertEmails([
+            {
+              accountId: params.account.id,
+              folderPath: params.folderPath,
+              uid: params.uid,
+              messageId: (parsed.messageId || "").trim(),
+              fromRaw,
+              fromName,
+              fromAddr,
+              domain,
+              toRaw: formatAddrList(parsed.to),
+              subject: (parsed.subject || "(Sans objet)").trim(),
+              dateIso,
+              dateTs,
+              sizeBytes: Number(fetchedMsg.size ?? fetchedMsg.source.length),
+              seen,
+              flagged,
+              hasUnsubscribe: unsub.hasUnsubscribe,
+              unsubscribeUrl: unsub.unsubscribeUrl,
+              unsubscribeMailto: unsub.unsubscribeMailto,
+              unsubscribeOneClick: unsub.unsubscribeOneClick,
+            },
+          ]);
+        } else if (seen !== header.seen || flagged !== header.flagged) {
+          this.db.updateEmailFlags(
+            params.account.id,
+            params.folderPath,
+            params.uid,
+            { seen, flagged },
+          );
+        }
+
+        const detail: EmailMessageDetail = {
+          accountId: params.account.id,
+          folderPath: params.folderPath,
+          uid: params.uid,
+          messageId: header?.messageId || (parsed.messageId || "").trim(),
+          fromRaw,
+          fromName,
+          fromAddr,
+          toRaw: header?.toRaw || formatAddrList(parsed.to),
+          ccRaw: formatAddrList(parsed.cc),
+          replyToRaw: formatAddrList(parsed.replyTo),
+          subject: header?.subject || (parsed.subject || "(Sans objet)").trim(),
+          dateIso,
+          dateTs,
+          sizeBytes:
+            header?.sizeBytes ??
+            Number(fetchedMsg.size ?? fetchedMsg.source.length),
+          seen,
+          flagged,
+          hasUnsubscribe: header?.hasUnsubscribe ?? false,
+          unsubscribeUrl: header?.unsubscribeUrl ?? null,
+          unsubscribeMailto: header?.unsubscribeMailto ?? null,
+          unsubscribeOneClick: header?.unsubscribeOneClick ?? false,
+          textBody,
+          htmlBody: htmlWithCids,
+          hasExternalImages: detectExternalImagesInHtml(htmlWithCids),
+          attachments: nonInline.map((item) => item.meta),
+        };
+
+        this.db.saveEmailBodyCache(detail);
+        return detail;
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  async setMessageFlags(params: {
+    account: MailAccount;
+    folderPath: string;
+    uid: number;
+    seen?: boolean;
+    flagged?: boolean;
+  }): Promise<void> {
+    const secret = await this.resolveAuthSecret(params.account);
+    const client = this.buildClient(params.account, secret);
+
+    try {
+      await client.connect();
+      const lock = await client.getMailboxLock(params.folderPath, {
+        readOnly: false,
+      });
+      try {
+        if (params.seen === true) {
+          await client.messageFlagsAdd([params.uid], ["\\Seen"], { uid: true });
+        } else if (params.seen === false) {
+          await client.messageFlagsRemove([params.uid], ["\\Seen"], { uid: true });
+        }
+        if (params.flagged === true) {
+          await client.messageFlagsAdd([params.uid], ["\\Flagged"], { uid: true });
+        } else if (params.flagged === false) {
+          await client.messageFlagsRemove([params.uid], ["\\Flagged"], {
+            uid: true,
+          });
+        }
+      } finally {
+        lock.release();
+      }
+      this.db.updateEmailFlags(
+        params.account.id,
+        params.folderPath,
+        params.uid,
+        {
+          seen: params.seen,
+          flagged: params.flagged,
+        },
+      );
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  async deleteMessagePermanently(params: {
+    account: MailAccount;
+    folderPath: string;
+    uid: number;
+  }): Promise<void> {
+    const secret = await this.resolveAuthSecret(params.account);
+    const client = this.buildClient(params.account, secret);
+
+    try {
+      await client.connect();
+      const lock = await client.getMailboxLock(params.folderPath, {
+        readOnly: false,
+      });
+      try {
+        await client.messageDelete([params.uid], { uid: true });
+      } finally {
+        lock.release();
+      }
+      this.db.removeMovedEmails(params.account.id, params.folderPath, [params.uid]);
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  async getAttachmentContent(params: {
+    account: MailAccount;
+    folderPath: string;
+    uid: number;
+    attachmentId: string;
+  }): Promise<{ filename: string; contentType: string; content: Buffer }> {
+    const secret = await this.resolveAuthSecret(params.account);
+    const client = this.buildClient(params.account, secret);
+
+    try {
+      await client.connect();
+      const lock = await client.getMailboxLock(params.folderPath, {
+        readOnly: true,
+      });
+      try {
+        let sourceBuf: Buffer | undefined;
+        for await (const msg of client.fetch(
+          [params.uid],
+          { uid: true, source: true },
+          { uid: true },
+        )) {
+          sourceBuf = msg.source;
+        }
+        if (!sourceBuf) {
+          throw new Error("Message introuvable sur le serveur IMAP.");
+        }
+        const parsed = await simpleParser(sourceBuf);
+        const list = this.extractNonInlineAttachments(parsed);
+        const matched =
+          list.find((item) => item.meta.id === params.attachmentId) ||
+          list[Number(params.attachmentId)];
+        if (!matched) {
+          throw new Error("Pièce jointe introuvable dans ce message.");
+        }
+        return {
+          filename: matched.meta.filename,
+          contentType: matched.meta.contentType,
+          content: matched.content,
+        };
+      } finally {
+        lock.release();
+      }
+    } finally {
+      await client.logout().catch(() => client.close());
+    }
+  }
+
+  async appendSentMessage(
+    account: MailAccount,
+    rawMime: Buffer,
+  ): Promise<boolean> {
+    const secret = await this.resolveAuthSecret(account);
+    const client = this.buildClient(account, secret);
+
+    try {
+      await client.connect();
+      const listed = await client.list();
+      const sentFolder =
+        listed.find((f) => hasImapFlag(f, "\\Sent")) ||
+        listed.find((f) =>
+          [
+            "sent",
+            "sent items",
+            "sent messages",
+            "envoyés",
+            "éléments envoyés",
+            "inbox.sent",
+            "inbox/sent",
+            "[gmail]/messages envoyés",
+            "[gmail]/sent mail",
+          ].includes(f.path.toLowerCase()),
+        );
+      if (!sentFolder) return false;
+      await client.append(sentFolder.path, rawMime, ["\\Seen"]);
+      return true;
     } finally {
       await client.logout().catch(() => client.close());
     }

@@ -21,7 +21,7 @@ import org.json.JSONObject;
 
 public class AndroidMailDatabase extends SQLiteOpenHelper {
     private static final String DB_NAME = "sortbox_mobile.sqlite";
-    private static final int DB_VERSION = 3;
+    private static final int DB_VERSION = 4;
 
     public AndroidMailDatabase(Context context) {
         super(context, DB_NAME, null, DB_VERSION);
@@ -45,8 +45,9 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
             "CREATE TABLE IF NOT EXISTS accounts (" +
             "id TEXT PRIMARY KEY, label TEXT NOT NULL, email TEXT NOT NULL UNIQUE, " +
             "provider TEXT NOT NULL, auth_mode TEXT NOT NULL, imap_host TEXT NOT NULL, " +
-            "imap_port INTEGER NOT NULL, imap_secure INTEGER NOT NULL, created_at TEXT NOT NULL, " +
-            "last_sync_at TEXT, last_sync_status TEXT NOT NULL DEFAULT 'idle', last_sync_error TEXT)"
+            "imap_port INTEGER NOT NULL, imap_secure INTEGER NOT NULL, " +
+            "smtp_host TEXT NOT NULL DEFAULT '', smtp_port INTEGER NOT NULL DEFAULT 0, smtp_secure INTEGER NOT NULL DEFAULT 1, " +
+            "created_at TEXT NOT NULL, last_sync_at TEXT, last_sync_status TEXT NOT NULL DEFAULT 'idle', last_sync_error TEXT)"
         );
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS folders (" +
@@ -98,10 +99,36 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
             "method TEXT NOT NULL, target_url TEXT, detail TEXT, " +
             "unsubscribed_at TEXT NOT NULL, PRIMARY KEY (account_id, sender_key))"
         );
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS email_bodies (" +
+            "account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, " +
+            "folder_path TEXT NOT NULL, uid INTEGER NOT NULL, " +
+            "cc_raw TEXT NOT NULL DEFAULT '', reply_to_raw TEXT NOT NULL DEFAULT '', " +
+            "text_body TEXT NOT NULL DEFAULT '', html_body TEXT NOT NULL DEFAULT '', " +
+            "has_external_images INTEGER NOT NULL DEFAULT 0, attachments_json TEXT NOT NULL DEFAULT '[]', " +
+            "cached_at TEXT NOT NULL, PRIMARY KEY (account_id, folder_path, uid))"
+        );
     }
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        Set<String> accCols = new HashSet<>();
+        try (Cursor c = db.rawQuery("PRAGMA table_info(accounts)", null)) {
+            int nameIdx = c.getColumnIndex("name");
+            while (c.moveToNext() && nameIdx >= 0) {
+                accCols.add(c.getString(nameIdx));
+            }
+        }
+        if (!accCols.contains("smtp_host")) {
+            db.execSQL("ALTER TABLE accounts ADD COLUMN smtp_host TEXT NOT NULL DEFAULT ''");
+        }
+        if (!accCols.contains("smtp_port")) {
+            db.execSQL("ALTER TABLE accounts ADD COLUMN smtp_port INTEGER NOT NULL DEFAULT 0");
+        }
+        if (!accCols.contains("smtp_secure")) {
+            db.execSQL("ALTER TABLE accounts ADD COLUMN smtp_secure INTEGER NOT NULL DEFAULT 1");
+        }
+
         Set<String> cols = new HashSet<>();
         try (Cursor c = db.rawQuery("PRAGMA table_info(emails)", null)) {
             int nameIdx = c.getColumnIndex("name");
@@ -135,6 +162,15 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         if (!unsubCols.contains("detail")) {
             db.execSQL("ALTER TABLE unsubscribed_senders ADD COLUMN detail TEXT");
         }
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS email_bodies (" +
+            "account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, " +
+            "folder_path TEXT NOT NULL, uid INTEGER NOT NULL, " +
+            "cc_raw TEXT NOT NULL DEFAULT '', reply_to_raw TEXT NOT NULL DEFAULT '', " +
+            "text_body TEXT NOT NULL DEFAULT '', html_body TEXT NOT NULL DEFAULT '', " +
+            "has_external_images INTEGER NOT NULL DEFAULT 0, attachments_json TEXT NOT NULL DEFAULT '[]', " +
+            "cached_at TEXT NOT NULL, PRIMARY KEY (account_id, folder_path, uid))"
+        );
     }
 
     public synchronized JSArray listAccounts() {
@@ -176,6 +212,16 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         obj.put("imapHost", c.getString(c.getColumnIndexOrThrow("imap_host")));
         obj.put("imapPort", c.getInt(c.getColumnIndexOrThrow("imap_port")));
         obj.put("imapSecure", c.getInt(c.getColumnIndexOrThrow("imap_secure")) != 0);
+        int smtpHostIdx = c.getColumnIndex("smtp_host");
+        int smtpPortIdx = c.getColumnIndex("smtp_port");
+        int smtpSecIdx = c.getColumnIndex("smtp_secure");
+        String smtpHost = (smtpHostIdx >= 0 && !c.isNull(smtpHostIdx)) ? c.getString(smtpHostIdx) : "";
+        int smtpPort = (smtpPortIdx >= 0 && !c.isNull(smtpPortIdx)) ? c.getInt(smtpPortIdx) : 0;
+        if (smtpHost != null && !smtpHost.isEmpty()) obj.put("smtpHost", smtpHost);
+        if (smtpPort > 0) obj.put("smtpPort", smtpPort);
+        if ((smtpHost != null && !smtpHost.isEmpty()) || smtpPort > 0) {
+            obj.put("smtpSecure", smtpSecIdx >= 0 ? c.getInt(smtpSecIdx) != 0 : true);
+        }
         obj.put("createdAt", c.getString(c.getColumnIndexOrThrow("created_at")));
         int syncAtIdx = c.getColumnIndexOrThrow("last_sync_at");
         obj.put("lastSyncAt", c.isNull(syncAtIdx) ? JSONObject.NULL : c.getString(syncAtIdx));
@@ -195,6 +241,22 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         int imapPort,
         boolean imapSecure
     ) {
+        return createAccount(id, label, email, provider, authMode, imapHost, imapPort, imapSecure, "", 0, true);
+    }
+
+    public synchronized JSObject createAccount(
+        String id,
+        String label,
+        String email,
+        String provider,
+        String authMode,
+        String imapHost,
+        int imapPort,
+        boolean imapSecure,
+        String smtpHost,
+        int smtpPort,
+        boolean smtpSecure
+    ) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues cv = new ContentValues();
         cv.put("id", id);
@@ -205,6 +267,9 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         cv.put("imap_host", imapHost.trim());
         cv.put("imap_port", imapPort);
         cv.put("imap_secure", imapSecure ? 1 : 0);
+        cv.put("smtp_host", smtpHost != null ? smtpHost.trim() : "");
+        cv.put("smtp_port", Math.max(0, smtpPort));
+        cv.put("smtp_secure", smtpSecure ? 1 : 0);
         cv.put("created_at", nowIso());
         db.insertOrThrow("accounts", null, cv);
         return getAccount(id);
@@ -219,6 +284,21 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         int imapPort,
         boolean imapSecure
     ) {
+        return updateAccount(id, label, provider, authMode, imapHost, imapPort, imapSecure, null, -1, true);
+    }
+
+    public synchronized JSObject updateAccount(
+        String id,
+        String label,
+        String provider,
+        String authMode,
+        String imapHost,
+        int imapPort,
+        boolean imapSecure,
+        String smtpHost,
+        int smtpPort,
+        boolean smtpSecure
+    ) {
         ContentValues cv = new ContentValues();
         if (label != null) cv.put("label", label.trim());
         if (provider != null) cv.put("provider", provider);
@@ -226,6 +306,11 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         if (imapHost != null) cv.put("imap_host", imapHost.trim());
         cv.put("imap_port", imapPort);
         cv.put("imap_secure", imapSecure ? 1 : 0);
+        if (smtpHost != null) cv.put("smtp_host", smtpHost.trim());
+        if (smtpPort >= 0) {
+            cv.put("smtp_port", smtpPort);
+            cv.put("smtp_secure", smtpSecure ? 1 : 0);
+        }
         cv.put("last_sync_status", "idle");
         cv.putNull("last_sync_error");
         getWritableDatabase().update("accounts", cv, "id = ?", new String[] { id });
@@ -330,16 +415,220 @@ public class AndroidMailDatabase extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             for (Long uid : uids) {
-                db.delete(
-                    "emails",
-                    "account_id = ? AND folder_path = ? AND uid = ?",
-                    new String[] { accountId, folderPath, String.valueOf(uid) }
-                );
+                String[] args = new String[] { accountId, folderPath, String.valueOf(uid) };
+                db.delete("emails", "account_id = ? AND folder_path = ? AND uid = ?", args);
+                db.delete("email_bodies", "account_id = ? AND folder_path = ? AND uid = ?", args);
             }
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
+    }
+
+    private JSObject cursorToEmailHeader(Cursor c) {
+        JSObject obj = new JSObject();
+        obj.put("id", c.getLong(c.getColumnIndexOrThrow("id")));
+        obj.put("accountId", c.getString(c.getColumnIndexOrThrow("account_id")));
+        obj.put("folderPath", c.getString(c.getColumnIndexOrThrow("folder_path")));
+        obj.put("uid", c.getLong(c.getColumnIndexOrThrow("uid")));
+        obj.put("messageId", nonNull(c.getString(c.getColumnIndexOrThrow("message_id"))));
+        obj.put("fromRaw", nonNull(c.getString(c.getColumnIndexOrThrow("from_raw"))));
+        obj.put("fromName", nonNull(c.getString(c.getColumnIndexOrThrow("from_name"))));
+        obj.put("fromAddr", nonNull(c.getString(c.getColumnIndexOrThrow("from_addr"))));
+        obj.put("domain", nonNull(c.getString(c.getColumnIndexOrThrow("domain"))));
+        obj.put("toRaw", nonNull(c.getString(c.getColumnIndexOrThrow("to_raw"))));
+        obj.put("subject", nonNull(c.getString(c.getColumnIndexOrThrow("subject"))));
+        obj.put("dateIso", nonNull(c.getString(c.getColumnIndexOrThrow("date_iso"))));
+        obj.put("dateTs", c.getLong(c.getColumnIndexOrThrow("date_ts")));
+        obj.put("sizeBytes", c.getLong(c.getColumnIndexOrThrow("size_bytes")));
+        obj.put("seen", c.getInt(c.getColumnIndexOrThrow("seen")) != 0);
+        obj.put("flagged", c.getInt(c.getColumnIndexOrThrow("flagged")) != 0);
+        obj.put("hasUnsubscribe", c.getInt(c.getColumnIndexOrThrow("has_unsubscribe")) != 0);
+        int unsubIdx = c.getColumnIndexOrThrow("unsubscribe_url");
+        obj.put("unsubscribeUrl", c.isNull(unsubIdx) ? JSONObject.NULL : c.getString(unsubIdx));
+        int mailtoIdx = c.getColumnIndex("unsubscribe_mailto");
+        obj.put("unsubscribeMailto", (mailtoIdx >= 0 && !c.isNull(mailtoIdx)) ? c.getString(mailtoIdx) : JSONObject.NULL);
+        int oneClickIdx = c.getColumnIndex("unsubscribe_one_click");
+        obj.put("unsubscribeOneClick", oneClickIdx >= 0 && c.getInt(oneClickIdx) != 0);
+        return obj;
+    }
+
+    public synchronized JSObject listInboxMessages(
+        String accountId,
+        String folderPath,
+        String search,
+        String filter,
+        int limit,
+        int offset
+    ) {
+        List<String> clauses = new ArrayList<>();
+        List<String> args = new ArrayList<>();
+        if (accountId != null && !accountId.isEmpty() && !"all".equals(accountId)) {
+            clauses.add("account_id = ?");
+            args.add(accountId);
+        }
+        if (folderPath != null && !folderPath.isEmpty()) {
+            clauses.add("folder_path = ?");
+            args.add(folderPath);
+        }
+        if ("unread".equals(filter)) {
+            clauses.add("seen = 0");
+        } else if ("flagged".equals(filter)) {
+            clauses.add("flagged = 1");
+        } else if ("newsletter".equals(filter)) {
+            clauses.add("has_unsubscribe = 1");
+        }
+        if (search != null && !search.trim().isEmpty()) {
+            String like = "%" + search.trim().toLowerCase(Locale.US) + "%";
+            clauses.add("(LOWER(from_raw) LIKE ? OR LOWER(subject) LIKE ? OR LOWER(domain) LIKE ? OR LOWER(to_raw) LIKE ?)");
+            args.add(like);
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+
+        String where = clauses.isEmpty() ? "" : "WHERE " + String.join(" AND ", clauses);
+        SQLiteDatabase db = getReadableDatabase();
+
+        int total = 0;
+        int unreadTotal = 0;
+        try (Cursor cnt = db.rawQuery(
+            "SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN seen = 0 THEN 1 ELSE 0 END), 0) AS unread_total FROM emails " + where,
+            args.toArray(new String[0])
+        )) {
+            if (cnt.moveToFirst()) {
+                total = cnt.getInt(0);
+                unreadTotal = cnt.getInt(1);
+            }
+        }
+
+        int safeLimit = Math.min(Math.max(limit > 0 ? limit : 100, 1), 500);
+        int safeOffset = Math.max(offset, 0);
+        List<String> listArgs = new ArrayList<>(args);
+        listArgs.add(String.valueOf(safeLimit));
+        listArgs.add(String.valueOf(safeOffset));
+
+        JSArray items = new JSArray();
+        try (Cursor c = db.rawQuery(
+            "SELECT * FROM emails " + where + " ORDER BY date_ts DESC, uid DESC LIMIT ? OFFSET ?",
+            listArgs.toArray(new String[0])
+        )) {
+            while (c.moveToNext()) {
+                items.put(cursorToEmailHeader(c));
+            }
+        }
+
+        JSObject res = new JSObject();
+        res.put("items", items);
+        res.put("total", total);
+        res.put("unreadTotal", unreadTotal);
+        return res;
+    }
+
+    public synchronized JSObject getEmailHeader(String accountId, String folderPath, long uid) {
+        try (Cursor c = getReadableDatabase().rawQuery(
+            "SELECT * FROM emails WHERE account_id = ? AND folder_path = ? AND uid = ?",
+            new String[] { accountId, folderPath, String.valueOf(uid) }
+        )) {
+            if (c.moveToFirst()) return cursorToEmailHeader(c);
+        }
+        return null;
+    }
+
+    public synchronized void updateEmailFlags(
+        String accountId,
+        String folderPath,
+        long uid,
+        Boolean seen,
+        Boolean flagged
+    ) {
+        JSObject existing = getEmailHeader(accountId, folderPath, uid);
+        if (existing == null) return;
+        boolean oldSeen = existing.optBoolean("seen", false);
+        boolean nextSeen = seen != null ? seen : oldSeen;
+        boolean nextFlagged = flagged != null ? flagged : existing.optBoolean("flagged", false);
+
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put("seen", nextSeen ? 1 : 0);
+        cv.put("flagged", nextFlagged ? 1 : 0);
+        db.update(
+            "emails",
+            cv,
+            "account_id = ? AND folder_path = ? AND uid = ?",
+            new String[] { accountId, folderPath, String.valueOf(uid) }
+        );
+
+        if (nextSeen != oldSeen) {
+            int delta = nextSeen ? -1 : 1;
+            db.execSQL(
+                "UPDATE folders SET unseen_messages = MAX(0, unseen_messages + ?) WHERE account_id = ? AND raw_path = ?",
+                new Object[] { delta, accountId, folderPath }
+            );
+        }
+    }
+
+    public synchronized JSObject getCachedEmailBody(String accountId, String folderPath, long uid) {
+        JSObject header = getEmailHeader(accountId, folderPath, uid);
+        if (header == null) return null;
+        try (Cursor c = getReadableDatabase().rawQuery(
+            "SELECT * FROM email_bodies WHERE account_id = ? AND folder_path = ? AND uid = ?",
+            new String[] { accountId, folderPath, String.valueOf(uid) }
+        )) {
+            if (!c.moveToFirst()) return null;
+            JSObject out = new JSObject();
+            out.put("accountId", header.optString("accountId"));
+            out.put("folderPath", header.optString("folderPath"));
+            out.put("uid", header.optLong("uid"));
+            out.put("messageId", header.optString("messageId"));
+            out.put("fromRaw", header.optString("fromRaw"));
+            out.put("fromName", header.optString("fromName"));
+            out.put("fromAddr", header.optString("fromAddr"));
+            out.put("toRaw", header.optString("toRaw"));
+            out.put("ccRaw", nonNull(c.getString(c.getColumnIndexOrThrow("cc_raw"))));
+            out.put("replyToRaw", nonNull(c.getString(c.getColumnIndexOrThrow("reply_to_raw"))));
+            out.put("subject", header.optString("subject"));
+            out.put("dateIso", header.optString("dateIso"));
+            out.put("dateTs", header.optLong("dateTs"));
+            out.put("sizeBytes", header.optLong("sizeBytes"));
+            out.put("seen", header.optBoolean("seen"));
+            out.put("flagged", header.optBoolean("flagged"));
+            out.put("hasUnsubscribe", header.optBoolean("hasUnsubscribe"));
+            out.put("unsubscribeUrl", header.has("unsubscribeUrl") ? header.get("unsubscribeUrl") : JSONObject.NULL);
+            out.put("unsubscribeMailto", header.has("unsubscribeMailto") ? header.get("unsubscribeMailto") : JSONObject.NULL);
+            out.put("unsubscribeOneClick", header.optBoolean("unsubscribeOneClick"));
+            out.put("textBody", nonNull(c.getString(c.getColumnIndexOrThrow("text_body"))));
+            out.put("htmlBody", nonNull(c.getString(c.getColumnIndexOrThrow("html_body"))));
+            out.put("hasExternalImages", c.getInt(c.getColumnIndexOrThrow("has_external_images")) != 0);
+            try {
+                out.put("attachments", new JSONArray(nonNull(c.getString(c.getColumnIndexOrThrow("attachments_json")))));
+            } catch (Exception e) {
+                out.put("attachments", new JSArray());
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public synchronized void saveEmailBodyCache(JSObject detail) {
+        ContentValues cv = new ContentValues();
+        cv.put("account_id", detail.optString("accountId", ""));
+        cv.put("folder_path", detail.optString("folderPath", "INBOX"));
+        cv.put("uid", detail.optLong("uid", 0L));
+        cv.put("cc_raw", detail.optString("ccRaw", ""));
+        cv.put("reply_to_raw", detail.optString("replyToRaw", ""));
+        String txt = detail.optString("textBody", "");
+        if (txt.length() > 1_200_000) txt = txt.substring(0, 1_200_000);
+        String html = detail.optString("htmlBody", "");
+        if (html.length() > 2_000_000) html = html.substring(0, 2_000_000);
+        cv.put("text_body", txt);
+        cv.put("html_body", html);
+        cv.put("has_external_images", detail.optBoolean("hasExternalImages", false) ? 1 : 0);
+        JSONArray atts = detail.optJSONArray("attachments");
+        cv.put("attachments_json", atts != null ? atts.toString() : "[]");
+        cv.put("cached_at", nowIso());
+        getWritableDatabase().insertWithOnConflict("email_bodies", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
     }
 
     public synchronized JSObject getAuditStats(String accountId, String folderPath) {
